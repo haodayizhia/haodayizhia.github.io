@@ -27,6 +27,39 @@ const server=http.createServer((req,res)=>{
  const yspan=()=>state(()=>{const c=AtlasWorkspace.state.charts[0];return c.hi-c.lo;});
  async function ready(){await page.waitForFunction(()=>window.AtlasWorkspace?.state.market&&AtlasWorkspace.state.charts.length,{timeout:90000});}
  async function fit(){assert.ok(await state(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal page overflow');assert.deepEqual(await state(()=>[...document.querySelectorAll('.atlas-chart,.atlas-scatter')].flatMap(svg=>[...svg.querySelectorAll('.axis-label')].filter(el=>{const b=el.getBBox();return b.x<-.5||b.x+b.width>svg.viewBox.baseVal.width+.5;}).map(el=>el.textContent))),[],'Axis labels clipped at a chart edge');assert.equal(await page.locator('.atlas-chart>.axis-unit').count(),0,'Unit is floating inside the plot');}
+ async function checkParticipation(p,mobile){
+  const host=p.locator('#marketParticipation'),canvas=host.locator('.chart-canvas');
+  await canvas.scrollIntoViewIfNeeded();
+  const chartState=()=>p.evaluate(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return {index:c.index,date:c.dates[c.index],latest:c.dates.at(-1),pin:c.pinned||null,active:c.inspectionActive,view:[...c.view],reset:[...c.resetView],y:c.yView||null};});
+  const point=()=>p.evaluate(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation'),r=c.surface.getBoundingClientRect(),i=Math.round((c.view[0]+c.view[1])/2);return {x:r.left+c.X(i),y:r.top+c.Y(c.series[0].values[i]),date:c.dates[i]};});
+  const pt=await point();
+  const dateShown=()=>p.waitForFunction(date=>{const h=document.querySelector('#marketParticipation');return h?.querySelector('.chart-date')?.textContent===date&&[...h.querySelectorAll('.plot-overlay .axis-tag-text')].some(n=>n.textContent===date);},pt.date);
+  assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).date);
+  if(!mobile){
+   await p.mouse.move(pt.x,pt.y);await dateShown();assert.equal((await chartState()).active,true);
+   await p.mouse.move(2,2);await p.waitForFunction(()=>!AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation').inspectionActive);assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).latest);
+   assert.equal(await host.locator('.plot-overlay .crosshair,.plot-overlay .axis-tag').count(),0);
+  }
+  const tap=()=>mobile?p.touchscreen.tap(pt.x,pt.y):p.mouse.click(pt.x,pt.y);
+  await tap();await dateShown();assert.equal((await chartState()).pin,'up');
+  if(!mobile){await p.mouse.move(2,2);assert.equal((await chartState()).pin,'up');assert.equal(await host.locator('.chart-date').textContent(),pt.date);}
+  await p.waitForTimeout(mobile?310:520);
+  await tap();await p.waitForFunction(()=>!AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation').pinned);
+  assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).latest);
+  await p.waitForTimeout(mobile?310:520);
+  await tap();await dateShown();
+  const outside=p.locator('#atlasDataset');await outside.scrollIntoViewIfNeeded();await outside.click();
+  await p.waitForFunction(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return c&&!c.pinned&&!c.inspectionActive;});
+  assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).latest);
+  await canvas.scrollIntoViewIfNeeded();
+  if(!mobile){
+   const center=await point(),before=await chartState();
+   await p.mouse.move(center.x,center.y);await p.mouse.wheel(0,-160);
+   await p.waitForFunction(v=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return c.view[1]-c.view[0]<v;},before.view[1]-before.view[0]);
+   const at=await point();await p.mouse.dblclick(at.x,at.y);
+   await p.waitForFunction(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return !c.yView&&c.view.every((v,i)=>v===c.resetView[i]);});
+  }
+ }
  async function selectComparisonLines(p){
   await p.locator('[data-display=lines]').click();await p.locator('#openComparison').click();
   await p.locator('#selectAllComparison').click();await p.locator('[data-close-atlas=atlasCompareDialog]').first().click();
@@ -40,6 +73,7 @@ const server=http.createServer((req,res)=>{
   await page.goto(base+'/market-atlas.html');await ready();await fit();const previewInfo=await state(()=>AtlasWorkspace.state.meta.preview||null),isPublished=await state(()=>AtlasWorkspace.state.meta.source_kind==='public');if(isPublished&&previewInfo){assert.ok(dataRequests.some(url=>url.includes(previewInfo.file)),'Initial view must use the exact full-history preview');assert.equal(dataRequests.filter(url=>/\/\d{4}-\d{2}\.[a-f0-9]{16}\.bin\.gz$/.test(url)).length,0,'Initial view downloaded monthly raw stock files');}await ensureResearchData(page);
   await page.waitForSelector('.structure-row');assert.equal(await page.locator('[data-display=structure]').getAttribute('aria-pressed'),'true');
   assert.equal(dataRequests.filter(u=>/\/industry-\d/.test(u)).length,0,'Structure entry must not load industry OHLC bundles');
+  await checkParticipation(page,true);
   await selectComparisonLines(page);
   const total=await state(()=>AtlasWorkspace.state.meta.dates.length),sectors=await state(()=>AtlasWorkspace.state.market.sectors.length),referenceRecent=isPublished&&previewInfo?await state(()=>({pool:AtlasWorkspace.state.market.pool,sectors:AtlasWorkspace.state.market.sectors.map(x=>x.series)})):null;
   assert.equal(await page.locator('#atlasPeriod').inputValue(),'63');assert.equal(await state(()=>AtlasWorkspace.state.market.dates.length),Math.min(63,total));assert.equal(await state(()=>AtlasWorkspace.state.selected.size),sectors);assert.equal(await state(()=>AtlasWorkspace.state.charts[0].series.length),sectors+1);
@@ -259,7 +293,7 @@ const server=http.createServer((req,res)=>{
   await page.locator('#openAtlasFilters').click();await backdrop('#atlasFilterDialog');await page.locator('#openAtlasData').click();await backdrop('#atlasDataDialog');
   await page.locator('button[data-theme]').click();await page.locator('[data-display=lines]').click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await fit();await shot('390-light');
   await page.setViewportSize({width:320,height:740});await fit();await shot('320-light');
-  const desktop=await browser.newPage({viewport:{width:1440,height:1000}});track(desktop);await desktop.goto(base+'/market-atlas.html');await desktop.waitForFunction(()=>window.AtlasWorkspace?.state.charts.length,{timeout:90000});await ensureResearchData(desktop);await selectComparisonLines(desktop);
+  const desktop=await browser.newPage({viewport:{width:1440,height:1000}});track(desktop);await desktop.goto(base+'/market-atlas.html');await desktop.waitForFunction(()=>window.AtlasWorkspace?.state.charts.length,{timeout:90000});await ensureResearchData(desktop);await desktop.waitForSelector('#marketParticipation .atlas-chart');await checkParticipation(desktop,false);await selectComparisonLines(desktop);
   await desktop.locator('.chart-host').scrollIntoViewIfNeeded();assert.equal(await desktop.locator('.chart-host .atlas-time-nav').count(),1);const db=await desktop.locator('.chart-canvas').boundingBox(),beforeYZoom=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return{view:c.view,span:c.hi-c.lo};});await desktop.mouse.move(db.x+20,db.y+120);await desktop.mouse.wheel(0,-200);await desktop.waitForFunction(span=>{const c=AtlasWorkspace.state.charts[0];return c.hi-c.lo<span;},beforeYZoom.span);assert.deepEqual(await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].view),beforeYZoom.view,'Hovering the Y axis must not zoom the timeline');const point=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0],r=c.surface.getBoundingClientRect();return{x:r.left+c.g.left+c.g.width/2,y:r.top+c.g.top+c.g.height/2};});await desktop.mouse.move(point.x,point.y);await desktop.mouse.wheel(0,-200);await desktop.waitForFunction(v=>{const c=AtlasWorkspace.state.charts[0];return c.view[1]-c.view[0]<v[1]-v[0];},beforeYZoom.view);const timeBefore=await desktop.evaluate(()=>({view:[...AtlasWorkspace.state.charts[0].view],y:[...AtlasWorkspace.state.charts[0].yView]}));await desktop.mouse.move(point.x,db.y+db.height-12);await desktop.mouse.wheel(0,-130);await desktop.waitForFunction(v=>{const c=AtlasWorkspace.state.charts[0];return c.view[1]-c.view[0]<v[1]-v[0];},timeBefore.view);assert.deepEqual(await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].yView),timeBefore.y,'Hovering the time axis must not zoom Y');
   assert.ok(await desktop.locator('.crosshair').count()>0);const detailBox=await desktop.locator('.readout-drill').boundingBox();await desktop.mouse.move(detailBox.x+detailBox.width/2,detailBox.y+detailBox.height/2);assert.equal(await desktop.locator('.plot-overlay .crosshair,.plot-overlay .axis-tag,.focus-trace').count(),0);assert.equal(await desktop.locator('.readout-drill').isVisible(),true,'Clearing the plot made the detail action unreachable');await desktop.locator('.interaction-note').click();assert.equal(await desktop.evaluate(()=>!!AtlasWorkspace.state.charts[0].focus),false);
   const option=await desktop.locator('#atlasMetric option').first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el).color,scheme:getComputedStyle(el.parentElement).colorScheme}));assert.deepEqual(option,{bg:'rgb(16, 23, 34)',ink:'rgb(237, 241, 247)',scheme:'dark'});

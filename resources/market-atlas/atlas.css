@@ -261,3 +261,7 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 /* Keep heatmap ordering explicit and independent of the displayed color metric. */
 .heat-sortbar{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;margin:5px 0 3px;color:var(--muted);font-size:11px;min-width:0}.heat-sortbar label{display:flex;align-items:center;gap:6px;min-width:0}.atlas-app .heat-sortbar select{max-width:100%;min-width:0;font-size:11px;padding:5px 7px;min-height:28px}.heat-sort-note,.heat-sort-status{white-space:nowrap;font-size:10px}.heat-sort-status:empty{display:none}.heat-head canvas{transform:none}
 @media(max-width:760px){.heat-sortbar{gap:4px 9px}.atlas-app .heat-sortbar select{font-size:11px;min-height:32px}}
+
+/* Standalone compact charts have no external inspector. Keep the inspected date in their existing header. */
+.mini-chart-head .mini-chart-date{display:inline-block;margin-left:10px;color:var(--muted);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:760px){.mini-chart-head .mini-chart-date{display:block;margin:2px 0 0;font-size:10px}}
