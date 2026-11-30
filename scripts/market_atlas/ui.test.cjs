@@ -437,8 +437,18 @@ test('heatmap viewport date labels stay complete, spaced and tied to cells',()=>
 test('compact chart dates stay in normal-flow header, not the plot overlay',()=>{
  const source=fs.readFileSync(path.join(__dirname,'../../resources/market-atlas/charts.js'),'utf8');
  assert.ok(source.includes('<time class="chart-date mini-chart-date"></time>'));
- assert.ok(source.includes('data-chart-action="unpin"'));
  assert.doesNotMatch(source,/compactDateTag/);
+});
+test('nearby taps reset only when both target the same date',()=>{
+ const gesture=Object.create(globalThis.AtlasGesture.prototype),calls=[];
+ gesture.handlers={tapKey:p=>Math.floor(p.x/4),immediateTap:true,reset:()=>calls.push('reset')};
+ const pick=index=>()=>{calls.push(index);return ()=>calls.push('undo');};
+ gesture.queueTap({x:10,y:20},'touch',pick(2));
+ gesture.queueTap({x:14,y:20},'touch',pick(3));
+ assert.deepEqual(calls,[2,3]);
+ gesture.queueTap({x:15,y:20},'touch',pick(3));
+ assert.deepEqual(calls,[2,3,'undo','reset']);
+ assert.equal(gesture.pendingTap,null);
 });
 test('hovering a new date on a pinned line does not toggle the previously clicked observation',()=>{
  const c=Object.create(Chart.prototype);

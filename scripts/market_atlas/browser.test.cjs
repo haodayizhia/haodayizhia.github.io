@@ -12,7 +12,7 @@ const server=http.createServer((req,res)=>{
  const base=process.env.QA_URL||`http://127.0.0.1:${server.address().port}`;
  const browser=await chromium.launch({headless:true,...(process.env.ATLAS_QA_CHROME?{executablePath:process.env.ATLAS_QA_CHROME}:{})});
  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1}),page=await ctx.newPage(),errors=[];
- const track=p=>{p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error')errors.push(m.text());});};track(page);
+ const track=p=>{p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error')errors.push(`${m.location().url} ${m.text()}`.trim());});};track(page);
  const cdp=await ctx.newCDPSession(page),touch=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map((p,i)=>({...p,id:i+1}))});
  const state=fn=>page.evaluate(fn),span=()=>state(()=>{const v=AtlasWorkspace.state.charts[0].view;return v[1]-v[0]});
  // Short user-uploaded datasets remain deployable; exercise longer interactions in a local-only fixture.
@@ -28,47 +28,106 @@ const server=http.createServer((req,res)=>{
  async function ready(){await page.waitForFunction(()=>window.AtlasWorkspace?.state.market&&AtlasWorkspace.state.charts.length,{timeout:90000});}
  async function fit(){assert.ok(await state(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal page overflow');assert.deepEqual(await state(()=>[...document.querySelectorAll('.atlas-chart,.atlas-scatter')].flatMap(svg=>[...svg.querySelectorAll('.axis-label')].filter(el=>{const b=el.getBBox();return b.x<-.5||b.x+b.width>svg.viewBox.baseVal.width+.5;}).map(el=>el.textContent))),[],'Axis labels clipped at a chart edge');assert.equal(await page.locator('.atlas-chart>.axis-unit').count(),0,'Unit is floating inside the plot');}
  async function checkParticipation(p,mobile){
-  const host=p.locator('#marketParticipation'),canvas=host.locator('.chart-canvas'),date=host.locator('.chart-date'),clear=host.locator('.mini-chart-unpin');
+  const host=p.locator('#marketParticipation'),canvas=host.locator('.chart-canvas'),date=host.locator('.chart-date');
+  const outside=p.locator('#atlasDataset'),dot=host.locator('.selected-observation');
   await canvas.scrollIntoViewIfNeeded();
-  const chartState=()=>p.evaluate(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return {index:c.index,date:c.dates[c.index],latest:c.dates.at(-1),pin:c.pinned||null,pinIndex:c.pinnedIndex??null,active:c.inspectionActive,view:[...c.view],reset:[...c.resetView],y:c.yView||null};});
-  const point=(offset=0)=>p.evaluate(offset=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation'),r=c.surface.getBoundingClientRect(),i=Math.round((c.view[0]+c.view[1])/2)+offset;return {x:r.left+c.X(i),y:r.top+c.Y(c.series[0].values[i]),date:c.dates[i],index:i};},offset);
+  const chartState=()=>p.evaluate(()=>{
+   const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');
+   return {latest:c.dates.at(-1),pin:c.pinned||null,active:c.inspectionActive,view:[...c.view],reset:[...c.resetView],y:c.yView||null};
+  });
+  const points=()=>p.evaluate(()=>{
+   const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation'),r=c.surface.getBoundingClientRect();
+   const result=[];
+   for(let i=Math.ceil(c.view[0]);i<=Math.floor(c.view[1]);i++){
+    const value=c.series[0].values[i],cx=c.X(i),cy=c.Y(value);
+    if(!Number.isFinite(value)||cy<c.g.top||cy>c.g.bottom)continue;
+    result.push({index:i,date:c.dates[i],value:value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})+'%',cx,cy,x:r.left+cx,y:r.top+cy});
+   }
+   return result;
+  });
   const assertReadout=async expected=>{
    await p.waitForFunction(d=>document.querySelector('#marketParticipation .chart-date')?.textContent===d,expected,{timeout:4000});
-   assert.equal(await host.locator('.plot-overlay .axis-tag-text').filter({hasText:/^\\d{4}-\\d{2}-\\d{2}$/}).count(),0,'Date must never obscure the plot or axis');
+   assert.equal(await host.locator('.plot-overlay .axis-tag-text').filter({hasText:/^\d{4}-\d{2}-\d{2}$/}).count(),0,'Date must never obscure the plot or axis');
    const h=await date.boundingBox(),c=await canvas.boundingBox();assert.ok(h.y+h.height<=c.y+1,'Date readout overlaps chart');
   };
-  const tap=async pt=>{if(mobile){await touch('touchStart',[{x:pt.x,y:pt.y}]);await touch('touchEnd',[]);}else await p.mouse.click(pt.x,pt.y);};
+  const assertObservation=async pt=>{
+   await assertReadout(pt.date);
+   assert.equal(await host.locator('.chart-values dd').textContent(),pt.value);
+   assert.equal(await dot.count(),1,'The expected day must have one visible highlight');
+   assert.ok(await dot.isVisible());
+   const marker=await dot.evaluate(el=>({cx:Number(el.getAttribute('cx')),cy:Number(el.getAttribute('cy')),radius:Number(el.getAttribute('r'))}));
+   assert.ok(Math.abs(marker.cx-pt.cx)<.1&&Math.abs(marker.cy-pt.cy)<.1,'Highlight is not on the sampled point');
+   assert.ok(marker.radius>4.5,'The selected day must stand out from the hover marker');
+   assert.equal(await host.locator('.plot-overlay .crosshair').count(),0,'A locked point should show only the highlight');
+  };
+  const tap=async pt=>{
+   assert.equal(await p.evaluate(({x,y})=>!!document.elementFromPoint(x,y)?.closest('#marketParticipation .chart-canvas'),pt),true,'Tap target is outside the visible chart');
+   if(mobile){await touch('touchStart',[{x:pt.x,y:pt.y}]);await touch('touchEnd',[]);}
+   else await p.mouse.click(pt.x,pt.y);
+  };
   const settled=()=>p.waitForFunction(()=>!AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation').gesture.pendingTap,null,{timeout:3000});
-  await assertReadout((await chartState()).date);
+  const clearOutside=()=>mobile?outside.tap():outside.click();
+  const assertCleared=async ()=>{
+   await assertReadout((await chartState()).latest);
+   assert.equal(await dot.count(),0,'The cancelled observation is still marked');
+   assert.equal((await chartState()).pin,null);
+  };
+
+  const original=await points(),middle=original[Math.floor(original.length/2)],first=original[0],last=original.at(-1);
+  assert.equal(await host.locator('.mini-chart-unpin').count(),0);
+  await assertCleared();
   if(!mobile){
-   const pt=await point();await p.mouse.move(pt.x,pt.y);await assertReadout(pt.date);assert.equal((await chartState()).active,true);
-   await p.mouse.move(2,2);await assertReadout((await chartState()).latest);assert.equal((await chartState()).active,false);
-   assert.equal(await host.locator('.plot-overlay .crosshair,.plot-overlay .axis-tag').count(),0);
+   await p.mouse.move(middle.x,middle.y);await assertReadout(middle.date);
+   assert.ok(await host.locator('.plot-overlay .crosshair').count()>0);
+   await p.mouse.move(2,2);await assertCleared();
   }
-  const pt=await point();await tap(pt);await assertReadout(pt.date);assert.equal((await chartState()).pin,'up');await settled();
+  await tap(first);await assertObservation(first);
+  await tap(middle);await assertObservation(middle);
+  await tap(last);await assertObservation(last);
+  await settled();
   if(!mobile){
-   const next=await point(2);await p.mouse.move(next.x,next.y);await assertReadout(next.date);
-   await tap(next);assert.equal((await chartState()).pin,'up','New date click must not cancel the pinned curve');assert.equal((await chartState()).pinIndex,next.index);await settled();
-   await p.mouse.move(2,2);assert.equal((await chartState()).pin,'up');await assertReadout(next.date);
+   await p.mouse.move(middle.x,middle.y);await assertObservation(last);
+   await p.mouse.move(2,2);await assertObservation(last);
+   assert.equal((await chartState()).active,false);
   }
-  // Like the regular inspector, the compact header has an explicit cancel control.
-  await clear.click();assert.equal((await chartState()).pin,null);await assertReadout((await chartState()).latest);
+  await tap(last);await assertCleared();await settled();
+  await tap(middle);await assertObservation(middle);
+  await clearOutside();await assertCleared();
+
   await canvas.scrollIntoViewIfNeeded();
-  const again=await point();await tap(again);await assertReadout(again.date);await settled();
-  const same=await point();await tap(same);await settled();
-  assert.equal((await chartState()).pin,null,'Second single tap on the same observation must clear: '+JSON.stringify(await chartState()));
-  await assertReadout((await chartState()).latest);
-  await canvas.scrollIntoViewIfNeeded();
-  const last=await point();await tap(last);await assertReadout(last.date);await settled();
-  await p.locator('#atlasDataset').click();assert.equal((await chartState()).pin,null);assert.equal((await chartState()).active,false);await assertReadout((await chartState()).latest);
-  await canvas.scrollIntoViewIfNeeded();
-  if(!mobile){
-   const center=await point(),before=await chartState();await p.mouse.move(center.x,center.y);await p.mouse.wheel(0,-160);
-   await p.waitForFunction(v=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return c.view[1]-c.view[0]<v;},before.view[1]-before.view[0],{timeout:4000});
-   const at=await point();await p.mouse.dblclick(at.x,at.y);
-   await p.waitForFunction(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return !c.yView&&c.view.every((v,i)=>v===c.resetView[i]);},null,{timeout:4000});
-   await p.locator('#atlasDataset').click();
+  const current=await points();
+  if(mobile){
+   const near=current.findIndex((pt,i)=>{
+    const next=current[i+1];
+    return next?.index===pt.index+1&&Math.hypot(next.x-pt.x,next.y-pt.y)<24;
+   });
+   assert.ok(near>=0,'Expected adjacent dates within mobile double-tap distance');
+   await tap(current[near]);await tap(current[near+1]);await assertObservation(current[near+1]);
+   assert.deepEqual((await chartState()).view,(await chartState()).reset);
+   await clearOutside();await assertCleared();
+   await canvas.scrollIntoViewIfNeeded();
   }
+
+  const visible=await points(),center=visible[Math.floor(visible.length/2)],before=await chartState();
+  if(mobile){
+   await touch('touchStart',[{x:center.x-28,y:center.y},{x:center.x+28,y:center.y}]);
+   await touch('touchMove',[{x:center.x-55,y:center.y},{x:center.x+55,y:center.y}]);
+   await touch('touchEnd',[]);
+  }else{
+   await p.mouse.move(center.x,center.y);await p.mouse.wheel(0,-160);
+  }
+  await p.waitForFunction(v=>{
+   const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');
+   return c.view[1]-c.view[0]<v;
+  },before.view[1]-before.view[0],{timeout:4000});
+  const zoomed=await points(),at=zoomed[Math.floor(zoomed.length/2)];
+  if(mobile){await tap(at);await tap(at);}
+  else await p.mouse.dblclick(at.x,at.y);
+  await p.waitForFunction(()=>{
+   const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');
+   return !c.yView&&c.view.every((v,i)=>v===c.resetView[i]);
+  },null,{timeout:4000});
+  await assertCleared();
  }
  async function selectComparisonLines(p){
   await p.locator('[data-display=lines]').click();await p.locator('#openComparison').click();
@@ -366,7 +425,9 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>{window.atlasHitFixture.destroy();document.getElementById('atlas-hit-fixture').remove();delete window.atlasHitFixture;});
 
   assert.equal(await page.evaluate(()=>window.atlasHistoryWrites),1,'Ordinary interactions re-entered the browser history pipeline');assert.equal(documents,1,'Chart interactions reloaded the document');assert.deepEqual(await page.evaluate(()=>window.atlasAddressWrites),[],'Chart interactions rewrote the browser address');
+  // This home-page color check should exercise the fallback font without depending on an external CDN.
+  await page.route('https://fontsapi.zeoseven.com/285/main/result.css',route=>route.fulfill({contentType:'text/css',body:''}));
   for(const mode of ['light','dark']){await page.goto(base+'/index.html');if(await page.evaluate(()=>document.documentElement.dataset.theme)!==mode)await page.locator('button[data-theme]').click();assert.equal(await page.locator('.resource-card').evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');}
-  assert.deepEqual(errors,[]);console.log('PASS: default/select all, outside dismissal, state-only history without address writes, nonoverlapping docked readouts, complete values, zoom/fullscreen, latest ranking, independent 1/5/10/20/60-day rotation timeline/playback, immediate touch/mouse feedback, weekly trails, linked state, native dropdown themes and responsive layouts.');
+  assert.deepEqual(errors,[]);console.log('PASS: persistent market participation highlights on desktop and touch, default/select all, outside dismissal, state-only history without address writes, nonoverlapping docked readouts, complete values, zoom/fullscreen, latest ranking, independent 1/5/10/20/60-day rotation timeline/playback, immediate touch/mouse feedback, weekly trails, linked state, native dropdown themes and responsive layouts.');
  }finally{console.log(JSON.stringify({errors}));await browser.close();server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;server.close();});

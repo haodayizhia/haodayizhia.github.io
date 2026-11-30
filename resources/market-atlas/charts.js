@@ -143,12 +143,13 @@
       this.abort=new AbortController();
       host.classList.add('chart-host');
       const heading=escape(this.label)+(this.unit?`<small class="chart-unit">（${escape(this.unit)}）</small>`:'');
-      host.innerHTML=`${this.compact?`<header class="mini-chart-head"><h3>${heading}${this.readoutHost?'':'<time class="chart-date mini-chart-date"></time>'}</h3><dl class="chart-values"></dl>${this.readoutHost?'':'<button type="button" class="mini-chart-unpin" data-chart-action="unpin" aria-label="取消当前关注" title="取消当前关注" disabled>×</button>'}</header>`:`<div class="plot-toolbar"><div><span class="chart-label" title="${escape(this.label)}（${escape(this.unit)}）">${heading}</span><span class="chart-window"></span></div><div class="plot-actions">${root.AtlasAxisControls('time')}<button data-chart-action="out" aria-label="缩小图表" title="按所选方向缩小">−</button><button data-chart-action="in" aria-label="放大图表" title="按所选方向放大">＋</button><button data-chart-action="reset">复原</button><button data-chart-action="expand">⛶ 全屏</button></div></div><div class="chart-readout"></div>`}<div class="chart-canvas"><svg class="atlas-chart" tabindex="0" role="img"></svg><div class="chart-input" aria-hidden="true"></div></div>`;
+      host.innerHTML=`${this.compact?`<header class="mini-chart-head"><h3>${heading}${this.readoutHost?'':'<time class="chart-date mini-chart-date"></time>'}</h3><dl class="chart-values"></dl>${this.readoutHost||this.pinObservation?'':'<button type="button" class="mini-chart-unpin" data-chart-action="unpin" aria-label="取消当前关注" title="取消当前关注" disabled>×</button>'}</header>`:`<div class="plot-toolbar"><div><span class="chart-label" title="${escape(this.label)}（${escape(this.unit)}）">${heading}</span><span class="chart-window"></span></div><div class="plot-actions">${root.AtlasAxisControls('time')}<button data-chart-action="out" aria-label="缩小图表" title="按所选方向缩小">−</button><button data-chart-action="in" aria-label="放大图表" title="按所选方向放大">＋</button><button data-chart-action="reset">复原</button><button data-chart-action="expand">⛶ 全屏</button></div></div><div class="chart-readout"></div>`}<div class="chart-canvas"><svg class="atlas-chart" tabindex="0" role="img"></svg><div class="chart-input" aria-hidden="true"></div></div>`;
       this.surface=host.querySelector('.chart-canvas');this.svg=host.querySelector('svg');this.values=host.querySelector('.chart-values');root.AtlasInspector.mount(this,this.readoutHost);
       host.addEventListener('click',e=>{const mode=e.target.closest('[data-zoom-axis]');if(mode){this.zoomAxis=mode.dataset.zoomAxis;root.AtlasApplyZoomAxis(host,this.zoomAxis);return;}const action=e.target.closest('[data-chart-action]')?.dataset.chartAction;if(action==='in')this.zoom(1.7,null,this.zoomAxis);if(action==='out')this.zoom(1/1.7,null,this.zoomAxis);if(action==='reset')this.reset();if(action==='unpin'){this.clearInspection();this.onDismiss?.(false,this);}if(action==='expand')root.AtlasFullscreen.open(this.host,this.label);const remove=e.target.closest('[data-remove-series]');if(remove)this.onRemove?.(remove.dataset.removeSeries);},{signal:this.abort.signal});
       this.svg.addEventListener('keydown',e=>this.key(e),{signal:this.abort.signal});
       this.gesture=new root.AtlasGesture(this.surface,{
         owner:this,dismiss:keep=>{this.clearInspection(keep);this.onDismiss?.(keep,this);},inspect:p=>this.inspect(p),tap:(p,pointerType)=>this.select(p,pointerType),immediateTap:true,
+        tapKey:this.pinObservation?p=>this.hasData?this.indexAt(this.local(p).x):null:null,
         start:()=>{this.dragView=[...this.view];this.dragY=[this.lo,this.hi];this.panMove=null;},
         drag:(p,start)=>{if(start.shift){this.brush=[this.local(start).x,this.local(p).x];this.updateOverlay();}else if(this.canPan())this.previewPan(p.x-start.x,p.y-start.y);else this.inspect(p);},
         end:(p,start)=>{const distance=start?Math.hypot(p.x-start.x,p.y-start.y):0;
@@ -245,10 +246,15 @@
       if(yStart&&Math.abs(dy)>2){const shift=dy/this.g.height*(yStart[1]-yStart[0]);this.yView=yStart.map(v=>v+shift);this.onYRange(this.yView);}
       if(this.canPanX()&&Math.abs(this.view[0]-a)>1e-5)this.setRange(a,a+span,true);else{this.sceneKey='';this.draw();}
     }
-    reset(){this.cancelPan();this.yView=null;this.onYRange(null);const [a,b]=this.resetView||[0,this.dates.length-1];this.setRange(a,b,true);this.onReset?.(this);}
+    reset(){
+      this.cancelPan();this.yView=null;this.onYRange(null);
+      if(this.pinObservation)this.clearInspection();
+      const [a,b]=this.resetView||[0,this.dates.length-1];this.setRange(a,b,true);this.onReset?.(this);
+    }
     setSeries(series){if(!series.some(s=>s.id===this.pinned)){this.pinned=null;this.pinnedIndex=null;}if(!series.some(s=>s.id===this.focus))this.focus=null;this.series=series;this.revision++;this.sceneKey='';this.draw();}
     setIndex(index,{reveal=false}={}) {
       this.index=clamp(index,0,this.dates.length-1);this.axisValue=null;
+      if(this.pinObservation&&this.pinned)this.pinnedIndex=this.index;
       if(reveal&&(index<this.view[0]||index>this.view[1])){const span=this.view[1]-this.view[0],a=clamp(index-span/2,0,this.dates.length-1-span);this.setRange(a,a+span,true);}
       this.updateOverlay();this.updateValues();
     }
@@ -279,10 +285,11 @@
     // the first and second click and prevented the native dblclick reset gesture.
     select(p,pointerType='mouse'){
       if(!this.hasData)return;
-      const previous={index:this.index,axisValue:this.axisValue,focus:this.focus,pinned:this.pinned,pinnedIndex:this.pinnedIndex,inspectionActive:this.inspectionActive};
-      const undo=()=>{Object.assign(this,previous);this.onInspect(this.index,this);this.updateOverlay();this.updateValues();};
       const hit=this.hitSeries(p,pointerType==='touch'?32:12);
       const index=this.indexAt(this.local(p).x);
+      if(this.pinObservation&&(!hit||!finite(hit.series.values[index])))return;
+      const previous={index:this.index,axisValue:this.axisValue,focus:this.focus,pinned:this.pinned,pinnedIndex:this.pinnedIndex,inspectionActive:this.inspectionActive};
+      const undo=()=>{Object.assign(this,previous);this.onInspect(this.index,this);this.updateOverlay();this.updateValues();};
       // Clicking another day on a pinned curve moves the inspection, rather
       // than clearing the newly requested date.
       if(hit&&this.pinned===hit.id&&(previous.pinnedIndex??previous.index)===index){this.clearInspection();return undo;}
@@ -294,8 +301,8 @@
     }
     hitSeries(p,radius=12){
       if(!this.g||!this.hasData)return null;
-      const q=this.local(p),g=this.g;
-      if(q.x<g.left||q.x>g.right||q.y<g.top||q.y>g.bottom)return null;
+      const q=this.local(p),g=this.g,edge=this.pinObservation?1:0;
+      if(q.x<g.left-edge||q.x>g.right+edge||q.y<g.top-edge||q.y>g.bottom+edge)return null;
       const fractional=clamp(this.view[0]+(q.x-(this.plotXLeft??g.left))/(this.plotXWidth??g.width)*(this.view[1]-this.view[0]),0,this.dates.length-1);
       // The candle's price is a bar, not a connecting line; exclude it from line hits.
       const visible=this.kind==='candles'?this.series.filter(s=>s.id!=='price'):this.series;
@@ -309,10 +316,17 @@
       this.updateOverlay();this.updateValues();
     }
     inspect(p,force=false,selection=false) {
-      if(!this.hasData||!this.g)return;this.inspectionActive=true;const q=this.local(p);
+      if(!this.hasData||!this.g||(this.pinObservation&&this.pinned&&!selection))return;
+      const q=this.local(p);
       if(q.x<0||q.x>this.w||q.y<0||q.y>this.h)return;
-      this.index=this.indexAt(q.x);const t=clamp((this.g.bottom-q.y)/this.g.height,0,1);this.axisValue=this.inverse(this.lo+t*(this.hi-this.lo));
+      const index=this.indexAt(q.x);
       const segment=selection?null:this.hitSeries(p,13);
+      if(this.pinObservation&&!selection&&(!segment||!finite(segment.series.values[index]))){
+        if(this.inspectionActive)this.clearInspection(true);
+        return;
+      }
+      this.inspectionActive=true;this.index=index;
+      const t=clamp((this.g.bottom-q.y)/this.g.height,0,1);this.axisValue=this.inverse(this.lo+t*(this.hi-this.lo));
       // Keep the original nearest-day fallback for readouts away from a line; when
       // near a visible segment, the interpolated geometric hit always takes priority.
       this.focus=selection?(this.pinned||null):!force&&this.pinned?this.pinned:segment?.id||(this.strictHit?null:
@@ -421,14 +435,16 @@
     }
     updateOverlay() {
       const layer=this.svg.querySelector('.plot-overlay');if(!layer||!this.hasData)return;
-      const i=this.index,g=this.g,focus=(this.inspectionActive?this.focus:null)||this.pinned||null,value=this.inspectionActive?(this.axisValue??this.series[0]?.values[i]):null;let html='';
-      if(this.inspectionActive&&i>=this.view[0]&&i<=this.view[1]){
+      const locked=this.pinObservation&&this.pinned&&this.pinnedIndex===this.index;
+      const preview=this.inspectionActive&&!locked;
+      const i=this.index,g=this.g,focus=(this.inspectionActive?this.focus:null)||this.pinned||null,value=preview?(this.axisValue??this.series[0]?.values[i]):null;let html='';
+      if((preview||locked)&&i>=this.view[0]&&i<=this.view[1]){
         const x=this.X(i);
         if(this.series.length>6)for(const s of this.series)if(s.reference||s.id===focus)html+=`<path class="focus-trace" d="${path(s.values,this.X,this.Y,Math.max(0,Math.floor(this.view[0])-1),Math.min(this.dates.length-1,Math.ceil(this.view[1])+1))}" clip-path="url(#plotClip${this.id})" fill="none" stroke="${s.color||'var(--plot-main)'}" stroke-width="${traceWidth(!!s.reference,s.id===focus)}" stroke-dasharray="${s.dash||''}"/>`;
-        html+=`<path class="crosshair" d="M${x},${g.top}V${this.stock?this.h-34:g.bottom}"/>`;
+        if(preview)html+=`<path class="crosshair" d="M${x},${g.top}V${this.stock?this.h-34:g.bottom}"/>`;
         const marks=this.series.filter(s=>(this.series.length<=8||s.reference||s.id===focus)&&finite(s.values[i])&&this.Y(s.values[i])>=g.top&&this.Y(s.values[i])<=g.bottom);
         // Draw the focused observation last, even when several values coincide.
-        for(const s of [...marks.filter(s=>s.id!==focus),...marks.filter(s=>s.id===focus)])html+=`<circle cx="${x}" cy="${this.Y(s.values[i])}" r="${s.id===focus?4.5:3.2}" fill="${s.color||'var(--plot-main)'}" stroke="var(--bg)" stroke-width="${s.id===focus?1.8:1.3}"${s.id===focus?' class="selected-observation"':''}/>`;
+        for(const s of [...marks.filter(s=>s.id!==focus),...marks.filter(s=>s.id===focus)])html+=`<circle cx="${x}" cy="${this.Y(s.values[i])}" r="${s.id===focus?(locked?5.5:4.5):3.2}" fill="${s.color||'var(--plot-main)'}" stroke="var(--bg)" stroke-width="${s.id===focus?1.8:1.3}"${s.id===focus?' class="selected-observation"':''}/>`;
       }
       if(finite(value)&&this.Y(value)>=g.top&&this.Y(value)<=g.bottom){const y=this.Y(value),tagWidth=Math.max(g.left-5,Math.ceil(measureAxis([number(value)])+10));html+=`<path class="crosshair" d="M${g.left},${y}H${g.right}"/><rect class="axis-tag" x="0" y="${y-11}" width="${tagWidth}" height="22" rx="2"/><text class="axis-tag-text" x="${tagWidth-5}" y="${y+4}" text-anchor="end">${number(value)}</text>`;}
       if(this.brush){const left=clamp(Math.min(...this.brush),g.left,g.right),right=clamp(Math.max(...this.brush),g.left,g.right);html+=`<rect class="zoom-brush" x="${left}" y="${g.top}" width="${right-left}" height="${g.height}"/>`;}

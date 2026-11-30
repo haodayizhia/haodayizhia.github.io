@@ -243,7 +243,13 @@
         owner.host.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch'&&!this.mouse&&!owner.readout?.contains(e.relatedTarget))handlers.dismiss?.(true);},{signal});
       }
       if(handlers.wheel!==false)on('wheel',e=>{if(!e.deltaY)return;e.preventDefault();clearHover();this.wheelBatch.push(Math.exp(-e.deltaY*.002),point(e));},{passive:false});
-      on('dblclick',e=>{e.preventDefault();const pending=this.pendingTap;this.clearTap();clearHover();this.wheelBatch.cancel();if(performance.now()-(this.lastDouble??-Infinity)>150){pending?.undo?.();handlers.cancel?.();handlers.reset?.();}});
+      on('dblclick',e=>{
+        e.preventDefault();
+        // Date-aware charts resolve both pointer taps in queueTap, including when they hit different dates.
+        if(handlers.tapKey)return;
+        const pending=this.pendingTap;this.clearTap();clearHover();this.wheelBatch.cancel();
+        if(performance.now()-(this.lastDouble??-Infinity)>150){pending?.undo?.();handlers.cancel?.();handlers.reset?.();}
+      });
       on('touchstart',e=>{
         this.clearTimer();clearHover();this.wheelBatch.flush();
         if(e.touches.length===2) {
@@ -280,15 +286,16 @@
       });
       on('touchcancel',()=>{this.clearTimer();this.clearTap();this.dragBatch.cancel();this.pinchBatch.cancel();pinchStart=null;this.touch=null;surface.classList.remove('press-inspecting');handlers.cancel?.();});
     }
-    // A tap is committed only after the double-tap window. Hover stays immediate.
+    // Charts can commit taps immediately and undo the first tap on a double tap.
     queueTap(p,type,action){
       const old=this.pendingTap,near=type==='touch'?24:7;
-      if(old&&old.type===type&&Math.hypot(p.x-old.x,p.y-old.y)<near){this.clearTap();old.undo?.();this.handlers.cancel?.();this.handlers.reset?.();this.lastDouble=performance.now();return;}
+      const key=this.handlers.tapKey?.(p);
+      if(old&&old.type===type&&old.key===key&&Math.hypot(p.x-old.x,p.y-old.y)<near){this.clearTap();old.undo?.();this.handlers.cancel?.();this.handlers.reset?.();this.lastDouble=performance.now();return;}
       if(old){this.clearTap();if(!old.immediate)old.action();}
       // Opt-in charts whose selection has no date/navigation side effects can
       // respond instantly and undo the first tap if it becomes a double tap.
       const immediate=!!this.handlers.immediateTap;
-      this.pendingTap={...p,type,action,immediate,undo:immediate?action():null};
+      this.pendingTap={...p,type,key,action,immediate,undo:immediate?action():null};
       this.tapTimer=setTimeout(()=>{const pending=this.pendingTap;this.clearTap();if(pending&&!pending.immediate)pending.action();},type==='touch'?280:500);
     }
     clearTap(){clearTimeout(this.tapTimer);this.pendingTap=null;}
