@@ -12,12 +12,6 @@
     return Math.max(0,...labels.map(label=>axisContext?axisContext.measureText(label).width:String(label).length*size*.62));
   }
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-  // Keep the complete inspected date visible at both ends of compact charts.
-  function compactDateTag(date,x,width,height,hideDates=false) {
-    const tagWidth=Math.ceil(measureAxis([date])+14),left=clamp(x-tagWidth/2,0,Math.max(0,width-tagWidth));
-    const top=height-(hideDates?20:24);
-    return `<rect class="axis-tag" x="${left}" y="${top}" width="${tagWidth}" height="20" rx="2"/><text class="axis-tag-text" x="${left+tagWidth/2}" y="${top+14}" text-anchor="middle">${escape(date)}</text>`;
-  }
   function bounds(series,padding=.1) {
     let lo=Infinity,hi=-Infinity;
     for(const s of series)for(const v of s.values||[])if(finite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}
@@ -149,9 +143,9 @@
       this.abort=new AbortController();
       host.classList.add('chart-host');
       const heading=escape(this.label)+(this.unit?`<small class="chart-unit">（${escape(this.unit)}）</small>`:'');
-      host.innerHTML=`${this.compact?`<header class="mini-chart-head"><h3>${heading}${this.readoutHost?'':'<time class="chart-date mini-chart-date"></time>'}</h3><dl class="chart-values"></dl></header>`:`<div class="plot-toolbar"><div><span class="chart-label" title="${escape(this.label)}（${escape(this.unit)}）">${heading}</span><span class="chart-window"></span></div><div class="plot-actions">${root.AtlasAxisControls('time')}<button data-chart-action="out" aria-label="缩小图表" title="按所选方向缩小">−</button><button data-chart-action="in" aria-label="放大图表" title="按所选方向放大">＋</button><button data-chart-action="reset">复原</button><button data-chart-action="expand">⛶ 全屏</button></div></div><div class="chart-readout"></div>`}<div class="chart-canvas"><svg class="atlas-chart" tabindex="0" role="img"></svg><div class="chart-input" aria-hidden="true"></div></div>`;
+      host.innerHTML=`${this.compact?`<header class="mini-chart-head"><h3>${heading}${this.readoutHost?'':'<time class="chart-date mini-chart-date"></time>'}</h3><dl class="chart-values"></dl>${this.readoutHost?'':'<button type="button" class="mini-chart-unpin" data-chart-action="unpin" aria-label="取消当前关注" title="取消当前关注" disabled>×</button>'}</header>`:`<div class="plot-toolbar"><div><span class="chart-label" title="${escape(this.label)}（${escape(this.unit)}）">${heading}</span><span class="chart-window"></span></div><div class="plot-actions">${root.AtlasAxisControls('time')}<button data-chart-action="out" aria-label="缩小图表" title="按所选方向缩小">−</button><button data-chart-action="in" aria-label="放大图表" title="按所选方向放大">＋</button><button data-chart-action="reset">复原</button><button data-chart-action="expand">⛶ 全屏</button></div></div><div class="chart-readout"></div>`}<div class="chart-canvas"><svg class="atlas-chart" tabindex="0" role="img"></svg><div class="chart-input" aria-hidden="true"></div></div>`;
       this.surface=host.querySelector('.chart-canvas');this.svg=host.querySelector('svg');this.values=host.querySelector('.chart-values');root.AtlasInspector.mount(this,this.readoutHost);
-      host.addEventListener('click',e=>{const mode=e.target.closest('[data-zoom-axis]');if(mode){this.zoomAxis=mode.dataset.zoomAxis;root.AtlasApplyZoomAxis(host,this.zoomAxis);return;}const action=e.target.closest('[data-chart-action]')?.dataset.chartAction;if(action==='in')this.zoom(1.7,null,this.zoomAxis);if(action==='out')this.zoom(1/1.7,null,this.zoomAxis);if(action==='reset')this.reset();if(action==='expand')root.AtlasFullscreen.open(this.host,this.label);const remove=e.target.closest('[data-remove-series]');if(remove)this.onRemove?.(remove.dataset.removeSeries);},{signal:this.abort.signal});
+      host.addEventListener('click',e=>{const mode=e.target.closest('[data-zoom-axis]');if(mode){this.zoomAxis=mode.dataset.zoomAxis;root.AtlasApplyZoomAxis(host,this.zoomAxis);return;}const action=e.target.closest('[data-chart-action]')?.dataset.chartAction;if(action==='in')this.zoom(1.7,null,this.zoomAxis);if(action==='out')this.zoom(1/1.7,null,this.zoomAxis);if(action==='reset')this.reset();if(action==='unpin'){this.clearInspection();this.onDismiss?.(false,this);}if(action==='expand')root.AtlasFullscreen.open(this.host,this.label);const remove=e.target.closest('[data-remove-series]');if(remove)this.onRemove?.(remove.dataset.removeSeries);},{signal:this.abort.signal});
       this.svg.addEventListener('keydown',e=>this.key(e),{signal:this.abort.signal});
       this.gesture=new root.AtlasGesture(this.surface,{
         owner:this,dismiss:keep=>{this.clearInspection(keep);this.onDismiss?.(keep,this);},inspect:p=>this.inspect(p),tap:(p,pointerType)=>this.select(p,pointerType),immediateTap:true,
@@ -252,7 +246,7 @@
       if(this.canPanX()&&Math.abs(this.view[0]-a)>1e-5)this.setRange(a,a+span,true);else{this.sceneKey='';this.draw();}
     }
     reset(){this.cancelPan();this.yView=null;this.onYRange(null);const [a,b]=this.resetView||[0,this.dates.length-1];this.setRange(a,b,true);this.onReset?.(this);}
-    setSeries(series){if(!series.some(s=>s.id===this.pinned))this.pinned=null;if(!series.some(s=>s.id===this.focus))this.focus=null;this.series=series;this.revision++;this.sceneKey='';this.draw();}
+    setSeries(series){if(!series.some(s=>s.id===this.pinned)){this.pinned=null;this.pinnedIndex=null;}if(!series.some(s=>s.id===this.focus))this.focus=null;this.series=series;this.revision++;this.sceneKey='';this.draw();}
     setIndex(index,{reveal=false}={}) {
       this.index=clamp(index,0,this.dates.length-1);this.axisValue=null;
       if(reveal&&(index<this.view[0]||index>this.view[1])){const span=this.view[1]-this.view[0],a=clamp(index-span/2,0,this.dates.length-1-span);this.setRange(a,a+span,true);}
@@ -270,7 +264,7 @@
       const returnLatest=!keepReadout||!this.pinned;
       const shouldSync=syncDate&&returnLatest&&(this.inspectionActive||!!this.pinned||this.index!==this.dates.length-1);
       this.inspectionActive=false;this.axisValue=null;this.brush=null;
-      if(!keepReadout){this.pinned=null;this.focus=null;}
+      if(!keepReadout){this.pinned=null;this.pinnedIndex=null;this.focus=null;}
       else if(this.pinned)this.focus=this.pinned;
       // Keep the last hovered detail action, but never treat it as a visual pin.
       // Exiting an inspection restores the latest session, without reacting to every
@@ -285,14 +279,14 @@
     // the first and second click and prevented the native dblclick reset gesture.
     select(p,pointerType='mouse'){
       if(!this.hasData)return;
-      const previous={index:this.index,axisValue:this.axisValue,focus:this.focus,pinned:this.pinned,inspectionActive:this.inspectionActive};
+      const previous={index:this.index,axisValue:this.axisValue,focus:this.focus,pinned:this.pinned,pinnedIndex:this.pinnedIndex,inspectionActive:this.inspectionActive};
       const undo=()=>{Object.assign(this,previous);this.onInspect(this.index,this);this.updateOverlay();this.updateValues();};
       const hit=this.hitSeries(p,pointerType==='touch'?32:12);
       const index=this.indexAt(this.local(p).x);
       // Clicking another day on a pinned curve moves the inspection, rather
       // than clearing the newly requested date.
-      if(hit&&this.pinned===hit.id&&previous.index===index){this.clearInspection();return undo;}
-      if(hit)this.pinned=hit.id;
+      if(hit&&this.pinned===hit.id&&(previous.pinnedIndex??previous.index)===index){this.clearInspection();return undo;}
+      if(hit){this.pinned=hit.id;this.pinnedIndex=index;}
       // Commit the pin before inspection: linked charts and the readout are
       // updated once, without the transient hover-only render.
       this.inspect(p,true,true);
@@ -310,7 +304,7 @@
     focusSeries(id){
       const series=this.series.find(s=>s.id===id);if(!series)return;
       if(this.pinned===id){this.clearInspection();return;}
-      this.inspectionActive=true;this.focus=id;this.pinned=id;
+      this.inspectionActive=true;this.focus=id;this.pinned=id;this.pinnedIndex=this.index;
       const value=series.values[this.index];this.axisValue=finite(value)?value:null;
       this.updateOverlay();this.updateValues();
     }
@@ -432,7 +426,6 @@
         const x=this.X(i);
         if(this.series.length>6)for(const s of this.series)if(s.reference||s.id===focus)html+=`<path class="focus-trace" d="${path(s.values,this.X,this.Y,Math.max(0,Math.floor(this.view[0])-1),Math.min(this.dates.length-1,Math.ceil(this.view[1])+1))}" clip-path="url(#plotClip${this.id})" fill="none" stroke="${s.color||'var(--plot-main)'}" stroke-width="${traceWidth(!!s.reference,s.id===focus)}" stroke-dasharray="${s.dash||''}"/>`;
         html+=`<path class="crosshair" d="M${x},${g.top}V${this.stock?this.h-34:g.bottom}"/>`;
-        if(this.compact&&!this.hideDates)html+=compactDateTag(this.dates[i],x,this.w,this.h);
         const marks=this.series.filter(s=>(this.series.length<=8||s.reference||s.id===focus)&&finite(s.values[i])&&this.Y(s.values[i])>=g.top&&this.Y(s.values[i])<=g.bottom);
         // Draw the focused observation last, even when several values coincide.
         for(const s of [...marks.filter(s=>s.id!==focus),...marks.filter(s=>s.id===focus)])html+=`<circle cx="${x}" cy="${this.Y(s.values[i])}" r="${s.id===focus?4.5:3.2}" fill="${s.color||'var(--plot-main)'}" stroke="var(--bg)" stroke-width="${s.id===focus?1.8:1.3}"${s.id===focus?' class="selected-observation"':''}/>`;
@@ -442,13 +435,14 @@
       layer.innerHTML=html;const dark=document.documentElement.dataset.theme==='dark',styleKey=this.revision+'|'+focus+'|'+dark;if(this.lastStyleKey!==styleKey){const references=new Set(this.series.filter(s=>s.reference).map(s=>s.id));for(const line of this.svg.querySelectorAll('[data-series]')){const active=line.dataset.series===focus,reference=references.has(line.dataset.series);line.style.opacity=String(chartTraceOpacity({stock:!!this.stock,keepSeriesVisible:this.keepSeriesVisible,compact:this.compact,count:this.series.length,focus:!!focus,reference,active,dark}));line.style.strokeWidth=active?String(traceWidth(reference,true)):'';}this.lastStyleKey=styleKey;}this.svg.dataset.date=this.dates[i];this.svg.dataset.axisValue=finite(value)?String(value):'';
     }
     updateValues() {
-      const i=this.index,time=this.host.querySelector('.chart-date');if(time)time.textContent=this.dates[i];
+      const i=this.index,time=this.host.querySelector('.chart-date');if(time){time.textContent=this.dates[i];time.dateTime=this.dates[i];}
+      const unpin=this.host.querySelector('.mini-chart-unpin');if(unpin){unpin.disabled=!this.pinned;unpin.style.visibility=this.pinned?'visible':'hidden';}
       const range=this.host.querySelector('.chart-window');if(range)range.textContent=this.canPanX()?`${this.dates[Math.ceil(this.view[0])]} — ${this.dates[Math.floor(this.view[1])]}`:'';
       root.AtlasInspector.render(this,{date:this.dates[i],rows:this.getRows(),focus:this.pinned||(this.inspectionActive?this.focus:null),detailFocus:this.focus});
       if(!this.values)return;
       this.values.innerHTML=this.series.map(s=>`<div><dt><i style="background:${s.color||'var(--plot-main)'}"></i>${escape(s.name)}</dt><dd>${number(s.values[i])}<small>${finite(s.values[i])?escape(this.unit):''}</small></dd>${s.removable?`<button data-remove-series="${escape(s.id)}" aria-label="移除${escape(s.name)}">×</button>`:''}</div>`).join('');
     }
   }
-  root.AtlasCharts={chartTraceOpacity,compactDateTag,Chart,geometry,axisNumber,measureAxis,bounds,ticks,path,escape,number,finite,clamp,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
-  if(typeof module!=='undefined')module.exports={chartTraceOpacity,compactDateTag,Chart,geometry,axisNumber,bounds,ticks,path,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
+  root.AtlasCharts={chartTraceOpacity,Chart,geometry,axisNumber,measureAxis,bounds,ticks,path,escape,number,finite,clamp,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
+  if(typeof module!=='undefined')module.exports={chartTraceOpacity,Chart,geometry,axisNumber,bounds,ticks,path,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
 })(globalThis);

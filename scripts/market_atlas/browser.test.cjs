@@ -28,36 +28,46 @@ const server=http.createServer((req,res)=>{
  async function ready(){await page.waitForFunction(()=>window.AtlasWorkspace?.state.market&&AtlasWorkspace.state.charts.length,{timeout:90000});}
  async function fit(){assert.ok(await state(()=>document.documentElement.scrollWidth<=innerWidth),'Horizontal page overflow');assert.deepEqual(await state(()=>[...document.querySelectorAll('.atlas-chart,.atlas-scatter')].flatMap(svg=>[...svg.querySelectorAll('.axis-label')].filter(el=>{const b=el.getBBox();return b.x<-.5||b.x+b.width>svg.viewBox.baseVal.width+.5;}).map(el=>el.textContent))),[],'Axis labels clipped at a chart edge');assert.equal(await page.locator('.atlas-chart>.axis-unit').count(),0,'Unit is floating inside the plot');}
  async function checkParticipation(p,mobile){
-  const host=p.locator('#marketParticipation'),canvas=host.locator('.chart-canvas');
+  const host=p.locator('#marketParticipation'),canvas=host.locator('.chart-canvas'),date=host.locator('.chart-date'),clear=host.locator('.mini-chart-unpin');
   await canvas.scrollIntoViewIfNeeded();
-  const chartState=()=>p.evaluate(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return {index:c.index,date:c.dates[c.index],latest:c.dates.at(-1),pin:c.pinned||null,active:c.inspectionActive,view:[...c.view],reset:[...c.resetView],y:c.yView||null};});
-  const point=()=>p.evaluate(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation'),r=c.surface.getBoundingClientRect(),i=Math.round((c.view[0]+c.view[1])/2);return {x:r.left+c.X(i),y:r.top+c.Y(c.series[0].values[i]),date:c.dates[i]};});
-  const pt=await point();
-  const dateShown=()=>p.waitForFunction(date=>{const h=document.querySelector('#marketParticipation');return h?.querySelector('.chart-date')?.textContent===date&&[...h.querySelectorAll('.plot-overlay .axis-tag-text')].some(n=>n.textContent===date);},pt.date);
-  assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).date);
+  const chartState=()=>p.evaluate(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return {index:c.index,date:c.dates[c.index],latest:c.dates.at(-1),pin:c.pinned||null,pinIndex:c.pinnedIndex??null,active:c.inspectionActive,view:[...c.view],reset:[...c.resetView],y:c.yView||null};});
+  const point=(offset=0)=>p.evaluate(offset=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation'),r=c.surface.getBoundingClientRect(),i=Math.round((c.view[0]+c.view[1])/2)+offset;return {x:r.left+c.X(i),y:r.top+c.Y(c.series[0].values[i]),date:c.dates[i],index:i};},offset);
+  const assertReadout=async expected=>{
+   await p.waitForFunction(d=>document.querySelector('#marketParticipation .chart-date')?.textContent===d,expected,{timeout:4000});
+   assert.equal(await host.locator('.plot-overlay .axis-tag-text').filter({hasText:/^\\d{4}-\\d{2}-\\d{2}$/}).count(),0,'Date must never obscure the plot or axis');
+   const h=await date.boundingBox(),c=await canvas.boundingBox();assert.ok(h.y+h.height<=c.y+1,'Date readout overlaps chart');
+  };
+  const tap=async pt=>{if(mobile){await touch('touchStart',[{x:pt.x,y:pt.y}]);await touch('touchEnd',[]);}else await p.mouse.click(pt.x,pt.y);};
+  const settled=()=>p.waitForFunction(()=>!AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation').gesture.pendingTap,null,{timeout:3000});
+  await assertReadout((await chartState()).date);
   if(!mobile){
-   await p.mouse.move(pt.x,pt.y);await dateShown();assert.equal((await chartState()).active,true);
-   await p.mouse.move(2,2);await p.waitForFunction(()=>!AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation').inspectionActive);assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).latest);
+   const pt=await point();await p.mouse.move(pt.x,pt.y);await assertReadout(pt.date);assert.equal((await chartState()).active,true);
+   await p.mouse.move(2,2);await assertReadout((await chartState()).latest);assert.equal((await chartState()).active,false);
    assert.equal(await host.locator('.plot-overlay .crosshair,.plot-overlay .axis-tag').count(),0);
   }
-  const tap=()=>mobile?p.touchscreen.tap(pt.x,pt.y):p.mouse.click(pt.x,pt.y);
-  await tap();await dateShown();assert.equal((await chartState()).pin,'up');
-  if(!mobile){await p.mouse.move(2,2);assert.equal((await chartState()).pin,'up');assert.equal(await host.locator('.chart-date').textContent(),pt.date);}
-  await p.waitForTimeout(mobile?310:520);
-  await tap();await p.waitForFunction(()=>!AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation').pinned);
-  assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).latest);
-  await p.waitForTimeout(mobile?310:520);
-  await tap();await dateShown();
-  const outside=p.locator('#atlasDataset');await outside.scrollIntoViewIfNeeded();await outside.click();
-  await p.waitForFunction(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return c&&!c.pinned&&!c.inspectionActive;});
-  assert.equal(await host.locator('.chart-date').textContent(),(await chartState()).latest);
+  const pt=await point();await tap(pt);await assertReadout(pt.date);assert.equal((await chartState()).pin,'up');await settled();
+  if(!mobile){
+   const next=await point(2);await p.mouse.move(next.x,next.y);await assertReadout(next.date);
+   await tap(next);assert.equal((await chartState()).pin,'up','New date click must not cancel the pinned curve');assert.equal((await chartState()).pinIndex,next.index);await settled();
+   await p.mouse.move(2,2);assert.equal((await chartState()).pin,'up');await assertReadout(next.date);
+  }
+  // Like the regular inspector, the compact header has an explicit cancel control.
+  await clear.click();assert.equal((await chartState()).pin,null);await assertReadout((await chartState()).latest);
+  await canvas.scrollIntoViewIfNeeded();
+  const again=await point();await tap(again);await assertReadout(again.date);await settled();
+  const same=await point();await tap(same);await settled();
+  assert.equal((await chartState()).pin,null,'Second single tap on the same observation must clear: '+JSON.stringify(await chartState()));
+  await assertReadout((await chartState()).latest);
+  await canvas.scrollIntoViewIfNeeded();
+  const last=await point();await tap(last);await assertReadout(last.date);await settled();
+  await p.locator('#atlasDataset').click();assert.equal((await chartState()).pin,null);assert.equal((await chartState()).active,false);await assertReadout((await chartState()).latest);
   await canvas.scrollIntoViewIfNeeded();
   if(!mobile){
-   const center=await point(),before=await chartState();
-   await p.mouse.move(center.x,center.y);await p.mouse.wheel(0,-160);
-   await p.waitForFunction(v=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return c.view[1]-c.view[0]<v;},before.view[1]-before.view[0]);
+   const center=await point(),before=await chartState();await p.mouse.move(center.x,center.y);await p.mouse.wheel(0,-160);
+   await p.waitForFunction(v=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return c.view[1]-c.view[0]<v;},before.view[1]-before.view[0],{timeout:4000});
    const at=await point();await p.mouse.dblclick(at.x,at.y);
-   await p.waitForFunction(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return !c.yView&&c.view.every((v,i)=>v===c.resetView[i]);});
+   await p.waitForFunction(()=>{const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');return !c.yView&&c.view.every((v,i)=>v===c.resetView[i]);},null,{timeout:4000});
+   await p.locator('#atlasDataset').click();
   }
  }
  async function selectComparisonLines(p){

@@ -265,3 +265,6 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 /* Standalone compact charts have no external inspector. Keep the inspected date in their existing header. */
 .mini-chart-head .mini-chart-date{display:inline-block;margin-left:10px;color:var(--muted);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:760px){.mini-chart-head .mini-chart-date{display:block;margin:2px 0 0;font-size:10px}}
+
+/* Keep the unpin control in normal flow and reserve its space even when inactive. */
+.mini-chart-head:has(.mini-chart-unpin){gap:8px;align-items:center}.mini-chart-head:has(.mini-chart-unpin) .chart-values{margin-left:auto}.atlas-app .mini-chart-unpin{flex:0 0 26px;min-height:26px;width:26px;padding:0;color:var(--muted);border:1px solid var(--line);border-radius:4px;visibility:hidden}.atlas-app .mini-chart-unpin:not(:disabled){visibility:visible}

@@ -61,7 +61,7 @@
         c.setIndex(Math.min(saved.index,c.dates.length-1));
         // Restore explicit fixed focus; transient pointer hover must never leak.
         c.pinned=c.series.some(s=>s.id===saved.pinned)?saved.pinned:null;
-        c.focus=c.pinned;c.inspectionActive=false;c.axisValue=null;
+        c.focus=c.pinned;c.pinnedIndex=c.pinned?c.index:null;c.inspectionActive=false;c.axisValue=null;
         c.zoomAxis=saved.zoomAxis||'both';AtlasApplyZoomAxis(c.host,c.zoomAxis);
         c.updateOverlay();c.updateValues();
       }else if(c instanceof AtlasMaps.Heatmap){
@@ -175,7 +175,7 @@
     for(const chart of S.charts)if(chart!==origin&&!chart.independentDate){
       const j=chart.dates.indexOf(date);if(j<0)continue;
       const active=origin?.inspectionActive??false,clearFocus=S.view==='market'&&S.display==='state'&&origin instanceof Chart&&(chart.focus||chart.pinned);
-      if(clearFocus){chart.focus=null;chart.pinned=null;}
+      if(clearFocus){chart.focus=null;chart.pinned=null;chart.pinnedIndex=null;}
       if(chart.index===j&&chart.inspectionActive===active&&!clearFocus)continue;
       chart.inspectionActive=active;chart.setIndex(j);
     }
@@ -327,7 +327,7 @@
     const focusLinkedMetric=id=>{
       const target=S.charts.find(c=>c instanceof Chart&&c.series.some(s=>s.id===id));
       if(!target)return;
-      for(const c of S.charts)if(c!==target){c.focus=null;c.pinned=null;c.inspectionActive=false;c.updateOverlay();c.updateValues();}
+      for(const c of S.charts)if(c!==target){c.focus=null;c.pinned=null;c.pinnedIndex=null;c.inspectionActive=false;c.updateOverlay();c.updateValues();}
       target.focusSeries(id);
     };
     groups.forEach((g,i)=>graph('stateChart'+i,{dates:S.market.dates,series:g.metrics.map(([name,key,color])=>({id:key,name,values:S.market.pool[key],color})),unit:g.unit,domain:g.domain,label:g.label,compact:true,strictHit:true,hideDates:i<2,inspectionRows:allRows,onFocusSeries:focusLinkedMetric,readoutHost:$('marketChart').querySelector('.chart-readout')}));
