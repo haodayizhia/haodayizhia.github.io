@@ -433,3 +433,13 @@ test('heatmap viewport date labels stay complete, spaced and tied to cells',()=>
  }
  const labels=heatAxisLabels(dates,10,103,170,()=>48);assert.equal(labels[0].i,10);assert.equal(labels.at(-1).i,26);
 });
+
+test('compact chart crosshair shows the full inspected date without clipping at either edge',()=>{
+ const {compactDateTag}=require('../../resources/market-atlas/charts.js');
+ for(const x of [0,150,300]){
+  const tag=compactDateTag('2026-11-30',x,300,130);
+  assert.ok(tag.includes('2026-11-30'));
+  const match=tag.match(/<rect[^>]*x="([^"]+)"[^>]*width="([^"]+)"/);
+  assert.ok(match&&Number(match[1])>=0&&Number(match[1])+Number(match[2])<=300);
+ }
+});

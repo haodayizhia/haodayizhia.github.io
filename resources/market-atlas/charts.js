@@ -12,6 +12,12 @@
     return Math.max(0,...labels.map(label=>axisContext?axisContext.measureText(label).width:String(label).length*size*.62));
   }
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+  // Keep the complete inspected date visible at both ends of compact charts.
+  function compactDateTag(date,x,width,height,hideDates=false) {
+    const tagWidth=Math.ceil(measureAxis([date])+14),left=clamp(x-tagWidth/2,0,Math.max(0,width-tagWidth));
+    const top=height-(hideDates?20:24);
+    return `<rect class="axis-tag" x="${left}" y="${top}" width="${tagWidth}" height="20" rx="2"/><text class="axis-tag-text" x="${left+tagWidth/2}" y="${top+14}" text-anchor="middle">${escape(date)}</text>`;
+  }
   function bounds(series,padding=.1) {
     let lo=Infinity,hi=-Infinity;
     for(const s of series)for(const v of s.values||[])if(finite(v)){lo=Math.min(lo,v);hi=Math.max(hi,v);}
@@ -426,6 +432,7 @@
         const x=this.X(i);
         if(this.series.length>6)for(const s of this.series)if(s.reference||s.id===focus)html+=`<path class="focus-trace" d="${path(s.values,this.X,this.Y,Math.max(0,Math.floor(this.view[0])-1),Math.min(this.dates.length-1,Math.ceil(this.view[1])+1))}" clip-path="url(#plotClip${this.id})" fill="none" stroke="${s.color||'var(--plot-main)'}" stroke-width="${traceWidth(!!s.reference,s.id===focus)}" stroke-dasharray="${s.dash||''}"/>`;
         html+=`<path class="crosshair" d="M${x},${g.top}V${this.stock?this.h-34:g.bottom}"/>`;
+        if(this.compact&&!this.hideDates)html+=compactDateTag(this.dates[i],x,this.w,this.h);
         const marks=this.series.filter(s=>(this.series.length<=8||s.reference||s.id===focus)&&finite(s.values[i])&&this.Y(s.values[i])>=g.top&&this.Y(s.values[i])<=g.bottom);
         // Draw the focused observation last, even when several values coincide.
         for(const s of [...marks.filter(s=>s.id!==focus),...marks.filter(s=>s.id===focus)])html+=`<circle cx="${x}" cy="${this.Y(s.values[i])}" r="${s.id===focus?4.5:3.2}" fill="${s.color||'var(--plot-main)'}" stroke="var(--bg)" stroke-width="${s.id===focus?1.8:1.3}"${s.id===focus?' class="selected-observation"':''}/>`;
@@ -442,6 +449,6 @@
       this.values.innerHTML=this.series.map(s=>`<div><dt><i style="background:${s.color||'var(--plot-main)'}"></i>${escape(s.name)}</dt><dd>${number(s.values[i])}<small>${finite(s.values[i])?escape(this.unit):''}</small></dd>${s.removable?`<button data-remove-series="${escape(s.id)}" aria-label="移除${escape(s.name)}">×</button>`:''}</div>`).join('');
     }
   }
-  root.AtlasCharts={chartTraceOpacity,Chart,geometry,axisNumber,measureAxis,bounds,ticks,path,escape,number,finite,clamp,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
-  if(typeof module!=='undefined')module.exports={chartTraceOpacity,Chart,geometry,axisNumber,bounds,ticks,path,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
+  root.AtlasCharts={chartTraceOpacity,compactDateTag,Chart,geometry,axisNumber,measureAxis,bounds,ticks,path,escape,number,finite,clamp,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
+  if(typeof module!=='undefined')module.exports={chartTraceOpacity,compactDateTag,Chart,geometry,axisNumber,bounds,ticks,path,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
 })(globalThis);
