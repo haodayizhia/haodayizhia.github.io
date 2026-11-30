@@ -129,6 +129,57 @@ const server=http.createServer((req,res)=>{
   },null,{timeout:4000});
   await assertCleared();
  }
+ async function checkDistributionWheelHint(p){
+  const rows=p.locator('#structureBody .structure-rows');
+  const plot=rows.locator('.dist-plot').nth(2),other=rows.locator('.dist-plot').nth(3);
+  const hint=rows.locator('.dist-wheel-hint'),axis=rows.locator('.dist-axis');
+  const zoom=hint.locator('.dist-wheel-zoom'),scroll=hint.locator('.dist-wheel-scroll');
+  const title=rows.locator('.structure-columns .sr-dist .structure-col-title');
+  const fill=locator=>locator.evaluate(el=>getComputedStyle(el).backgroundColor);
+  const theme=()=>p.evaluate(()=>document.documentElement.dataset.theme);
+  const scale=()=>axis.locator('span').evaluateAll(ticks=>ticks.map(tick=>[tick.textContent,tick.style.left]));
+  const clear='rgba(0, 0, 0, 0)';
+  const colors=[];
+  for(const mode of ['dark','light']){
+   await p.mouse.move(2,2);
+   if(await theme()!==mode)await p.locator('button[data-theme]').click();
+   await plot.scrollIntoViewIfNeeded();
+   const box=await plot.boundingBox(),y=box.y+box.height/2;
+   assert.equal(await fill(plot),clear,'The idle canvas must have no tint');
+   await p.mouse.move(box.x+box.width-2,y);
+   assert.ok(await zoom.isVisible(),'Wheel zoom must be signalled at the canvas edge, also on blank space');
+   const color=await fill(plot);
+   assert.notEqual(color,clear);
+   assert.equal(await fill(other),clear,'Only the hovered canvas should be tinted');
+   assert.deepEqual(await plot.boundingBox(),box,'The tint must not resize or move the canvas');
+   const caption=await title.evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);return range.getBoundingClientRect().right;});
+   assert.ok(caption<(await hint.boundingBox()).x,'The hint overlaps the column title');
+   colors.push(color);
+   await rows.screenshot({path:path.join(out,'distribution-wheel-'+mode+'.png')});
+   await p.mouse.move(box.x+box.width+2,y);
+   assert.ok(await scroll.isVisible(),'Leaving the real canvas edge should signal row scrolling');
+   assert.equal(await zoom.isVisible(),false);
+   assert.equal(await fill(plot),clear);
+  }
+  assert.notEqual(colors[0],colors[1],'Light and dark themes should use their respective tint');
+  await p.locator('button[data-theme]').click();
+  await plot.scrollIntoViewIfNeeded();
+  const original=await scale(),box=await plot.boundingBox(),y=box.y+box.height/2;
+  const scrollTop=()=>rows.evaluate(el=>el.scrollTop);
+  const initialScroll=await scrollTop();
+  await p.mouse.move(box.x+box.width-2,y);await p.mouse.wheel(0,-160);
+  await p.waitForFunction(()=>document.querySelector('#structureBody .structure-columns .sr-dist .structure-col-title').textContent.includes('缩放中'));
+  assert.notDeepEqual(await scale(),original);
+  assert.equal(await scrollTop(),initialScroll,'Wheel inside the canvas must zoom without scrolling');
+  const narrowed=await scale();
+  await p.mouse.move(box.x+box.width+2,y);await p.mouse.wheel(0,130);
+  await p.waitForFunction(y=>document.querySelector('#structureBody .structure-rows').scrollTop>y,initialScroll);
+  assert.deepEqual(await scale(),narrowed,'Wheel just outside the canvas must scroll without changing the scale');
+  await axis.hover();assert.ok(await zoom.isVisible(),'The existing axis should also signal zoom');
+  await axis.dblclick();
+  await p.waitForFunction(()=>!document.querySelector('#structureBody .structure-columns .sr-dist .structure-col-title').textContent.includes('缩放中'));
+  assert.deepEqual(await scale(),original);
+ }
  async function selectComparisonLines(p){
   await p.locator('[data-display=lines]').click();await p.locator('#openComparison').click();
   await p.locator('#selectAllComparison').click();await p.locator('[data-close-atlas=atlasCompareDialog]').first().click();
@@ -141,6 +192,7 @@ const server=http.createServer((req,res)=>{
   await page.addInitScript(()=>{window.atlasHistoryWrites=0;window.atlasAddressWrites=[];const replace=history.replaceState;history.replaceState=function(...args){window.atlasHistoryWrites++;if(args.length>2)window.atlasAddressWrites.push(args[2]);return replace.apply(this,args);};});
   await page.goto(base+'/market-atlas.html');await ready();await fit();const previewInfo=await state(()=>AtlasWorkspace.state.meta.preview||null),isPublished=await state(()=>AtlasWorkspace.state.meta.source_kind==='public');if(isPublished&&previewInfo){assert.ok(dataRequests.some(url=>url.includes(previewInfo.file)),'Initial view must use the exact full-history preview');assert.equal(dataRequests.filter(url=>/\/\d{4}-\d{2}\.[a-f0-9]{16}\.bin\.gz$/.test(url)).length,0,'Initial view downloaded monthly raw stock files');}await ensureResearchData(page);
   await page.waitForSelector('.structure-row');assert.equal(await page.locator('[data-display=structure]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('.dist-wheel-hint').isVisible(),false,'The mouse-only hint must stay hidden on touch');
   assert.equal(dataRequests.filter(u=>/\/industry-\d/.test(u)).length,0,'Structure entry must not load industry OHLC bundles');
   await checkParticipation(page,true);
   await selectComparisonLines(page);
@@ -362,7 +414,7 @@ const server=http.createServer((req,res)=>{
   await page.locator('#openAtlasFilters').click();await backdrop('#atlasFilterDialog');await page.locator('#openAtlasData').click();await backdrop('#atlasDataDialog');
   await page.locator('button[data-theme]').click();await page.locator('[data-display=lines]').click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await fit();await shot('390-light');
   await page.setViewportSize({width:320,height:740});await fit();await shot('320-light');
-  const desktop=await browser.newPage({viewport:{width:1440,height:1000}});track(desktop);await desktop.goto(base+'/market-atlas.html');await desktop.waitForFunction(()=>window.AtlasWorkspace?.state.charts.length,{timeout:90000});await ensureResearchData(desktop);await desktop.waitForSelector('#marketParticipation .atlas-chart');await checkParticipation(desktop,false);await selectComparisonLines(desktop);
+  const desktop=await browser.newPage({viewport:{width:1440,height:1000}});track(desktop);await desktop.goto(base+'/market-atlas.html');await desktop.waitForFunction(()=>window.AtlasWorkspace?.state.charts.length,{timeout:90000});await ensureResearchData(desktop);await desktop.waitForSelector('#marketParticipation .atlas-chart');await checkParticipation(desktop,false);await checkDistributionWheelHint(desktop);await selectComparisonLines(desktop);
   await desktop.locator('.chart-host').scrollIntoViewIfNeeded();assert.equal(await desktop.locator('.chart-host .atlas-time-nav').count(),1);const db=await desktop.locator('.chart-canvas').boundingBox(),beforeYZoom=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return{view:c.view,span:c.hi-c.lo};});await desktop.mouse.move(db.x+20,db.y+120);await desktop.mouse.wheel(0,-200);await desktop.waitForFunction(span=>{const c=AtlasWorkspace.state.charts[0];return c.hi-c.lo<span;},beforeYZoom.span);assert.deepEqual(await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].view),beforeYZoom.view,'Hovering the Y axis must not zoom the timeline');const point=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0],r=c.surface.getBoundingClientRect();return{x:r.left+c.g.left+c.g.width/2,y:r.top+c.g.top+c.g.height/2};});await desktop.mouse.move(point.x,point.y);await desktop.mouse.wheel(0,-200);await desktop.waitForFunction(v=>{const c=AtlasWorkspace.state.charts[0];return c.view[1]-c.view[0]<v[1]-v[0];},beforeYZoom.view);const timeBefore=await desktop.evaluate(()=>({view:[...AtlasWorkspace.state.charts[0].view],y:[...AtlasWorkspace.state.charts[0].yView]}));await desktop.mouse.move(point.x,db.y+db.height-12);await desktop.mouse.wheel(0,-130);await desktop.waitForFunction(v=>{const c=AtlasWorkspace.state.charts[0];return c.view[1]-c.view[0]<v[1]-v[0];},timeBefore.view);assert.deepEqual(await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].yView),timeBefore.y,'Hovering the time axis must not zoom Y');
   assert.ok(await desktop.locator('.crosshair').count()>0);const detailBox=await desktop.locator('.readout-drill').boundingBox();await desktop.mouse.move(detailBox.x+detailBox.width/2,detailBox.y+detailBox.height/2);assert.equal(await desktop.locator('.plot-overlay .crosshair,.plot-overlay .axis-tag,.focus-trace').count(),0);assert.equal(await desktop.locator('.readout-drill').isVisible(),true,'Clearing the plot made the detail action unreachable');await desktop.locator('.interaction-note').click();assert.equal(await desktop.evaluate(()=>!!AtlasWorkspace.state.charts[0].focus),false);
   const option=await desktop.locator('#atlasMetric option').first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el).color,scheme:getComputedStyle(el.parentElement).colorScheme}));assert.deepEqual(option,{bg:'rgb(16, 23, 34)',ink:'rgb(237, 241, 247)',scheme:'dark'});

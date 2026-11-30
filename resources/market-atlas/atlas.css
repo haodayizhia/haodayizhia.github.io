@@ -198,6 +198,26 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 .heat-axis .first{transform:none}.heat-axis .last{transform:translateX(-100%)}.heat-axis .first:after{left:0}.heat-axis .last:after{left:100%}.dist-axis{cursor:ew-resize}.dist-axis,.dist-plot{touch-action:pan-y;user-select:none;-webkit-user-select:none}.dist-plot{cursor:grab}.dist-dragging .dist-plot,.dist-dragging .dist-axis,.dist-dragging .dist-point{cursor:grabbing}.dist-axis:focus-visible{outline:1px solid var(--muted);outline-offset:2px}
 .dist-plot{display:block;width:100%;height:28px;overflow:hidden}.dist-guide,.dist-range,.dist-point,.dist-diamond{position:absolute;pointer-events:none}.dist-guide{top:0;bottom:0;border-left:1px solid var(--muted)}.dist-grid{opacity:.13}.dist-plot .dist-zero{width:1px;border:0;transform:translateX(-50%);background:repeating-linear-gradient(to bottom,var(--muted) 0 4px,transparent 4px 7px);opacity:.65}.dist-plot .dist-market{width:1.5px;border:0;transform:translateX(-50%);background:repeating-linear-gradient(to bottom,var(--plot-teal) 0 1.5px,transparent 1.5px 4px)}.dist-plot .dist-median{top:11px;bottom:auto;height:12px;width:2.5px;border:0;transform:translateX(-50%);background:var(--plot-main)}.dist-range{top:15px;height:4px;border-radius:2px;background:var(--plot-blue);opacity:.55}.dist-point{top:17px;width:4.4px;height:4.4px;transform:translate(-50%,-50%);border-radius:50%;background:var(--plot-slate);opacity:.8;cursor:pointer;pointer-events:auto}.dist-point:hover{background:var(--plot-gold);outline:1px solid var(--ink);z-index:1}.dist-diamond{top:4px;width:6px;height:6px;background:var(--plot-gold);transform:translate(-50%,-50%) rotate(45deg)}
 .structure-up small{font-size:10px;color:var(--muted)}.structure-row .structure-up{text-align:right;white-space:nowrap}
+.dist-wheel-hint{display:none}
+@media(hover:hover) and (pointer:fine){
+  .structure-rows{--dist-wheel-tint:12%}
+  :root[data-theme=dark] .structure-rows{--dist-wheel-tint:17%}
+  .structure-rows :is(.dist-plot,.dist-axis):hover{background:color-mix(in srgb,var(--plot-blue) var(--dist-wheel-tint),transparent)}
+}
+@media(min-width:701px) and (hover:hover) and (pointer:fine){
+  .structure-columns .sr-dist{position:relative}
+  .dist-wheel-hint{
+    display:none;position:absolute;top:3px;right:2px;pointer-events:none;
+    color:var(--muted);font-size:10px;line-height:inherit;white-space:nowrap;
+  }
+  .structure-rows:hover .dist-wheel-hint{display:block}
+  .dist-wheel-hint .dist-wheel-zoom{display:none;color:var(--plot-main)}
+  .structure-rows:has(.dist-plot:hover,.dist-axis:hover) .dist-wheel-scroll{display:none}
+  .structure-rows:has(.dist-plot:hover,.dist-axis:hover) .dist-wheel-zoom{display:inline}
+}
+@media(min-width:701px) and (max-width:1150px) and (hover:hover) and (pointer:fine){
+  .structure-columns .sr-dist .structure-col-title{text-align:left}
+}
 @media(max-width:700px){.structure-row{grid-template-columns:minmax(62px,1fr) minmax(95px,2.3fr) minmax(74px,.85fr)}.structure-columns>span:last-child{white-space:normal}.structure-up small{display:block}.structure-col-title{font-size:10px;white-space:normal}.dist-axis,.heat-axis{font-size:9px}.structure-legend-inline{gap:6px}.dist-legend{gap:6px}#structureBody[data-mobile-mode=dist] .structure-legend-inline .sr-heat,#structureBody[data-mobile-mode=heat] .structure-legend-inline .sr-dist{display:none}.structure-method{margin-left:0}}
 
 /* Responsive constituent comparison: same pixel-based axes and toolbar as the main charts. */
