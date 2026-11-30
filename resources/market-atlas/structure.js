@@ -59,7 +59,7 @@
       const tracks=included.map(i=>({id:i,values:engine.track('ret',i)}));
       let previous=null;
       for (let t=Math.max(0,a-1);t<=b;t++) {
-        const values=[],today=new Map(),rows=t<a?null:saveDays?days[t-a]:t===b?days[0]:null;
+        const values=[],dailySums=new Float64Array(W),today=new Map(),rows=t<a?null:saveDays?days[t-a]:t===b?days[0]:null;
         for (const {id,values:daily} of tracks) {
           if (t<W) continue;
           let valid=true;
@@ -67,6 +67,8 @@
           if (!valid) continue;
           const r=(engine.close[t*engine.s+id]/engine.close[(t-W)*engine.s+id]-1)*100;
           values.push(r);today.set(id,r>0);
+          // Match the distribution cohort: only stocks with all W daily returns.
+          for (let k=0;k<W;k++) dailySums[k]+=daily[t-W+1+k];
           if (rows) rows.push([id,Math.fround(r),winCount(daily,group.ret,t,group.count),winCount(daily,pool.ret,t)]);
         }
         let gained=0,lost=0,joined=0,left=0;
@@ -81,7 +83,11 @@
         if(t<a)continue;
         for(const [key,value] of Object.entries({gained,lost,joined,left}))series[key].push(comparable?value:null);
         values.sort((x,y)=>x-y);
-        series.sector.push(display(group.momentum[t]));
+        // Daily equal weight, compounded over the fixed complete-window cohort.
+        // Do not mix partial-window listings or suspensions into the distribution marker.
+        let matched=1;
+        if (values.length) for (const sum of dailySums) matched*=1+sum/(100*values.length);
+        series.sector.push(values.length?display((matched-1)*100):null);
         const excess=short.momentum[t]-poolShort.momentum[t];
         series.excess5.push(display(excess));
         series.wins.push(winCount(group.ret,pool.ret,t));

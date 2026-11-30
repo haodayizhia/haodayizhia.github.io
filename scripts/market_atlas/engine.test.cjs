@@ -61,7 +61,8 @@ test('structure windows, membership and compressed points agree on every prefix'
  const at=21,rows=full.days[at],group=full.summary.groups.find(x=>x.name==='A');
  assert.equal(group.count[at],1);assert.equal(group.up[at],1);
  assert.ok(Math.abs(group.median[at]-(121/101-1)*100)<1e-5);
- assert.equal(group.count[19],0);assert.equal(group.p90[19],null);
+ assert.equal(group.count[19],0);assert.equal(group.p90[19],null);assert.equal(group.sector[19],null);
+ assert.equal(group.sector[at],group.median[at],'Only complete-window constituents enter the distribution benchmark');
  assert.equal(full.summary.groups.find(x=>x.name==='B').sector[at],0);
  assert.equal(rows.find(r=>r[0]===3)[2],null,'Singleton is not a peer benchmark');
  const buffer=structure.pack(full.days,engine.s);
@@ -83,4 +84,23 @@ test('daily lead-lag aligns sessions before dropping missing pairs',()=>{
  assert.deepEqual(structure.correlation(x,y,1),{n:5,value:1});
  assert.equal(structure.correlation([1,1,1],[1,2,3]).value,null);
  assert.equal(structure.correlation([2],[3]).value,null);
+});
+
+test('20-day distribution excludes partial-window IPO from its equal-weight marker, not market returns',()=>{
+ const dates=Array.from({length:21},(_,i)=>'2026-01-'+String(i+1).padStart(2,'0'));
+ const stocks=[0,1,2].map(i=>({code:String(i),name:String(i),industry:'未知'}));
+ const arrays=Object.fromEntries(fields.map(key=>[key,new Float32Array(21*3).fill(NaN)]));
+ for(let t=0;t<=20;t++){
+   arrays.close[t*3]=100*Math.pow(.93,t/20);
+   arrays.close[t*3+1]=100*Math.pow(1.17,t/20);
+   if(t>=1)arrays.close[t*3+2]=100*Math.pow(.95,t-1);
+ }
+ const e=new AtlasEngine({dates,stocks,quality:{}},arrays),q={start:dates[0],end:dates[20],mode:'dynamic'};
+ const result=structure.calculate(e,q),g=result.summary.groups[0];
+ const expected=(Math.pow((Math.pow(.93,1/20)+Math.pow(1.17,1/20))/2,20)-1)*100;
+ assert.equal(g.count[20],2);assert.equal(result.days[0].length,2);
+ assert.ok(Math.abs(g.sector[20]-expected)<.0001);
+ assert.ok(g.sector[20]>4&&g.sector[20]<5);
+ assert.ok(e.market({...q,window:20}).sectors[0].series.momentum[20]<0,'Ordinary industry chart retains dynamic membership');
+ assert.equal(g.sector[19],null);
 });
