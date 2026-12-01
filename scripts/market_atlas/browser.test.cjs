@@ -217,6 +217,66 @@ const server=http.createServer((req,res)=>{
   await p.waitForFunction(()=>!document.querySelector('#structureBody .structure-columns .sr-dist .structure-col-title').textContent.includes('缩放中'));
   assert.deepEqual(await scale(),original);
  }
+ async function checkDistributionReadout(p,mobile){
+  const rows=p.locator('#structureBody .structure-rows'),readout=p.locator('#structureBody .structure-selection');
+  const action=readout.locator('.point-open');
+  const spot=async row=>{
+   const canvas=rows.locator('.dist-plot').nth(row);
+   if(mobile)await canvas.scrollIntoViewIfNeeded();
+   else await canvas.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
+   return canvas.evaluate(el=>{
+    const ticks=[...el.closest('.structure-rows').querySelectorAll('.dist-axis span')];
+    const [first,second]=ticks.map(tick=>[parseFloat(tick.textContent),parseFloat(tick.style.left)/100]);
+    const span=(second[0]-first[0])/(second[1]-first[1]);
+    const left=first[0]-span*first[1],domain=[left,left+span];
+    const box=el.getBoundingClientRect(),y=box.top+17;
+    const points=el._distributionEntry.points;
+    for(const point of points){
+     const x=box.left+(point.value-left)/span*box.width;
+     if(document.elementFromPoint(x,y)!==el)continue;
+     const matched=AtlasResearch.distributionHit(points,domain,box.width,x-box.left,17,12);
+     if(matched)return {x,y,code:matched.code};
+    }
+    return null;
+   });
+  };
+  const first=await spot(2);assert.ok(first,'Expected a visible stock point');
+  const stored=()=>p.evaluate(()=>AtlasWorkspace.state.structurePoint||'');
+  const marker=rows.locator('.dist-selected-marker:not([hidden])');
+  const checkCode=async code=>assert.ok((await readout.textContent()).includes(code));
+  if(mobile){
+   await p.touchscreen.tap(first.x,first.y);
+  }else{
+   const previousScroll=await p.evaluate(()=>scrollY);
+   await p.mouse.move(first.x,first.y);
+   await checkCode(first.code);
+   assert.equal(await stored(),'','Hover must not persist the stock selection');
+   assert.equal(await action.count(),0,'Hover should show just the readout');
+   assert.equal(await p.evaluate(()=>scrollY),previousScroll,'Hover must not scroll the page');
+   assert.equal(await rows.locator('.dist-plot[title]').count(),0,'Canvas hover must not open a native tooltip');
+   await p.mouse.click(first.x,first.y);
+  }
+  await checkCode(first.code);
+  assert.equal(await stored(),first.code);
+  assert.equal(await marker.count(),1,'The locked point must be marked on its row');
+  assert.ok(await action.isVisible());
+  if(!mobile){
+   const next=await spot(3);assert.ok(next&&next.code!==first.code,'Expected a point on a different row');
+   await p.mouse.move(next.x,next.y);
+   await checkCode(next.code);
+   assert.equal(await stored(),first.code,'Preview must preserve the previously locked stock');
+   assert.equal(await marker.count(),1);
+   assert.equal(await action.count(),0);
+   await p.mouse.move(2,2);
+   await checkCode(first.code);
+   assert.ok(await action.isVisible());
+  }
+  const outside=p.locator('#atlasDataset');
+  if(mobile)await outside.tap();else await outside.click();
+  assert.equal(await readout.textContent(),'');
+  assert.equal(await stored(),'');
+  assert.equal(await marker.count(),0);
+ }
  async function selectComparisonLines(p){
   await p.locator('[data-display=lines]').click();await p.locator('#openComparison').click();
   await p.locator('#selectAllComparison').click();await p.locator('[data-close-atlas=atlasCompareDialog]').first().click();
@@ -232,6 +292,7 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.locator('.dist-wheel-hint').isVisible(),false,'The mouse-only hint must stay hidden on touch');
   assert.equal(dataRequests.filter(u=>/\/industry-\d/.test(u)).length,0,'Structure entry must not load industry OHLC bundles');
   await checkParticipation(page,true);
+  await checkDistributionReadout(page,true);
   await selectComparisonLines(page);
   const total=await state(()=>AtlasWorkspace.state.meta.dates.length),sectors=await state(()=>AtlasWorkspace.state.market.sectors.length),referenceRecent=isPublished&&previewInfo?await state(()=>({pool:AtlasWorkspace.state.market.pool,sectors:AtlasWorkspace.state.market.sectors.map(x=>x.series)})):null;
   assert.equal(await page.locator('#atlasPeriod').inputValue(),'63');assert.equal(await state(()=>AtlasWorkspace.state.market.dates.length),Math.min(63,total));assert.equal(await state(()=>AtlasWorkspace.state.selected.size),sectors);assert.equal(await state(()=>AtlasWorkspace.state.charts[0].series.length),sectors+1);
@@ -451,7 +512,7 @@ const server=http.createServer((req,res)=>{
   await page.locator('#openAtlasFilters').click();await backdrop('#atlasFilterDialog');await page.locator('#openAtlasData').click();await backdrop('#atlasDataDialog');
   await page.locator('button[data-theme]').click();await page.locator('[data-display=lines]').click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');await fit();await shot('390-light');
   await page.setViewportSize({width:320,height:740});await fit();await shot('320-light');
-  const desktop=await browser.newPage({viewport:{width:1440,height:1000}});track(desktop);await desktop.goto(base+'/market-atlas.html');await desktop.waitForFunction(()=>window.AtlasWorkspace?.state.charts.length,{timeout:90000});await ensureResearchData(desktop);await desktop.waitForSelector('#marketParticipation .atlas-chart');await checkParticipation(desktop,false);await checkDistributionWheelHint(desktop);await selectComparisonLines(desktop);
+  const desktop=await browser.newPage({viewport:{width:1440,height:1000}});track(desktop);await desktop.goto(base+'/market-atlas.html');await desktop.waitForFunction(()=>window.AtlasWorkspace?.state.charts.length,{timeout:90000});await ensureResearchData(desktop);await desktop.waitForSelector('#marketParticipation .atlas-chart');await checkParticipation(desktop,false);await checkDistributionReadout(desktop,false);await checkDistributionWheelHint(desktop);await selectComparisonLines(desktop);
   await desktop.locator('.chart-host').scrollIntoViewIfNeeded();assert.equal(await desktop.locator('.chart-host .atlas-time-nav').count(),1);const db=await desktop.locator('.chart-canvas').boundingBox(),beforeYZoom=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return{view:c.view,span:c.hi-c.lo};});await desktop.mouse.move(db.x+20,db.y+120);await desktop.mouse.wheel(0,-200);await desktop.waitForFunction(span=>{const c=AtlasWorkspace.state.charts[0];return c.hi-c.lo<span;},beforeYZoom.span);assert.deepEqual(await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].view),beforeYZoom.view,'Hovering the Y axis must not zoom the timeline');const point=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0],r=c.surface.getBoundingClientRect();return{x:r.left+c.g.left+c.g.width/2,y:r.top+c.g.top+c.g.height/2};});await desktop.mouse.move(point.x,point.y);await desktop.mouse.wheel(0,-200);await desktop.waitForFunction(v=>{const c=AtlasWorkspace.state.charts[0];return c.view[1]-c.view[0]<v[1]-v[0];},beforeYZoom.view);const timeBefore=await desktop.evaluate(()=>({view:[...AtlasWorkspace.state.charts[0].view],y:[...AtlasWorkspace.state.charts[0].yView]}));await desktop.mouse.move(point.x,db.y+db.height-12);await desktop.mouse.wheel(0,-130);await desktop.waitForFunction(v=>{const c=AtlasWorkspace.state.charts[0];return c.view[1]-c.view[0]<v[1]-v[0];},timeBefore.view);assert.deepEqual(await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].yView),timeBefore.y,'Hovering the time axis must not zoom Y');
   assert.ok(await desktop.locator('.crosshair').count()>0);const detailBox=await desktop.locator('.readout-drill').boundingBox();await desktop.mouse.move(detailBox.x+detailBox.width/2,detailBox.y+detailBox.height/2);assert.equal(await desktop.locator('.plot-overlay .crosshair,.plot-overlay .axis-tag,.focus-trace').count(),0);assert.equal(await desktop.locator('.readout-drill').isVisible(),true,'Clearing the plot made the detail action unreachable');await desktop.locator('.interaction-note').click();assert.equal(await desktop.evaluate(()=>!!AtlasWorkspace.state.charts[0].focus),false);
   const option=await desktop.locator('#atlasMetric option').first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el).color,scheme:getComputedStyle(el.parentElement).colorScheme}));assert.deepEqual(option,{bg:'rgb(16, 23, 34)',ink:'rgb(237, 241, 247)',scheme:'dark'});

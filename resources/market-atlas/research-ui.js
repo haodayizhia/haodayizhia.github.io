@@ -203,30 +203,54 @@
     const colorTokens={muted:'--muted',teal:'--plot-teal',blue:'--plot-blue',range:'--plot-range',slate:'--plot-slate',main:'--plot-main',gold:'--plot-gold',ink:'--ink'};
     const pointById=new Map(points.map(p=>[String(p.i),p]));
     let frame=0,rows=null,entries=[],width=0,dpr=1,colors=null,paintedDomain=null,paintedTicks=[],revision=0,observer=null,scatterCleanup=null;
-    let selectedPoint=null,entryByName=new Map();
+    let selectedPoint=null,hoveredEntry=null,selectedHeat='';
+    const entryByName=new Map();
     const selectionAbort=new AbortController();
+    function renderStructureReadout(){
+      const read=body.querySelector('.structure-selection');if(!read)return;
+      const point=hoveredEntry?.hover||selectedPoint;
+      const locked=point===selectedPoint;
+      read.classList.toggle('is-preview',!!point&&!locked);
+      read.setAttribute('aria-live',point&&!locked?'off':'polite');
+      if(!point){read.textContent=selectedHeat;return;}
+      read.innerHTML=pointRead(point,summary)+(locked?' <button class="point-open">查看日线 ↗</button>':'');
+      if(locked)read.querySelector('.point-open').onclick=()=>options.openStock(point.code);
+    }
+    function setHoveredPoint(entry,point=null){
+      const next=point?entry:null;
+      if(hoveredEntry===next&&(next?.hover??null)===point)return false;
+      for(const item of new Set([hoveredEntry,next])){
+        if(!item)continue;
+        item.hover=item===next?point:null;
+        item.canvas.style.cursor=item.hover?'pointer':'';
+        item.revision=-1;
+      }
+      hoveredEntry=next;
+      requestPaint();
+      return true;
+    }
     function selectPoint(p,scroll=false){
       const read=body.querySelector('.structure-selection');if(!p||!read)return;
       body.querySelector('.structure-heat-marker')?.remove();
+      selectedHeat='';
+      setHoveredPoint(null);
       const previous=selectedPoint;selectedPoint=p;s.structurePoint=p.code;persist();
       // Commit the visible selection synchronously; do not wait for a
       // Canvas refresh, scroll event, or hover event on a touch device.
       for(const name of new Set([previous?.industry,p.industry])){
         const entry=entryByName.get(name);if(entry)syncDistributionSelection(entry,selectedPoint,paintedDomain||domain);
       }
-      read.innerHTML=pointRead(p,summary)+` <button class="point-open">查看日线 ↗</button>`;
-      read.querySelector('button').onclick=()=>options.openStock(p.code);
+      renderStructureReadout();
       // The selection readout is below the list; do not scroll the touched plot away.
       if(scroll&&matchMedia('(hover:hover) and (pointer:fine)').matches)read.scrollIntoView({block:'nearest'});
     }
     function clearStructureSelection(){
-      const read=body.querySelector('.structure-selection');if(!read)return;
       const previous=selectedPoint,changed=!!(previous||s.structurePoint);
-      selectedPoint=null;s.structurePoint='';
+      selectedPoint=null;s.structurePoint='';selectedHeat='';
       const entry=entryByName.get(previous?.industry);if(entry)syncDistributionSelection(entry,null,paintedDomain||domain);
       body.querySelector('.structure-heat-marker')?.remove();
-      for(const item of entries)if(item.hover){item.hover=null;item.canvas.title='';item.canvas.style.cursor='';item.revision=-1;requestPaint();}
-      if(read.firstChild)read.textContent='';
+      setHoveredPoint(null);
+      renderStructureReadout();
       if(changed)persist();
     }
     // Use a completed click/tap rather than a touch start, so page scrolling
@@ -283,7 +307,9 @@
     }
     const gestures=bindDistributionGestures(body,{getView:()=>domain,full:fullDomain,setView:next=>{
       if(next[0]===domain[0]&&next[1]===domain[1])return;
-      domain=next;requestPaint();
+      domain=next;
+      if(setHoveredPoint(null))renderStructureReadout();
+      requestPaint();
     },pointAt:(target,p,type)=>locate(target,p,type)?.i,onPoint:id=>selectPoint(pointById.get(String(id)),true)});
     function setupDistribution(){
       rows=body.querySelector('.structure-rows');if(!rows)return;
@@ -291,16 +317,15 @@
       entries=[...rows.querySelectorAll('[data-dist-group]')].map(el=>{
         const name=el.dataset.distGroup,canvas=el.querySelector('canvas'),entry={canvas,marker:el.querySelector('.dist-selected-marker'),row:el.parentElement,group:groupByName.get(name),points:byGroup.get(name)||[],revision:-1,hover:null};
         canvas._distributionEntry=entry;gestures.attachWheel(canvas);
-        canvas.onpointermove=e=>{
+        canvas.onpointerenter=canvas.onpointermove=e=>{
           if(e.buttons||e.pointerType==='touch')return;
           const p=locate(canvas,{x:e.clientX,y:e.clientY},e.pointerType);
-          if(p===entry.hover)return;entry.hover=p;canvas.title=p?p.name+' · '+pct(p.value):'';canvas.style.cursor=p?'pointer':'';
-          entry.revision=-1;requestPaint();
+          if(setHoveredPoint(entry,p))renderStructureReadout();
         };
-        canvas.onpointerleave=()=>{if(!entry.hover)return;entry.hover=null;canvas.title='';canvas.style.cursor='';entry.revision=-1;requestPaint();};
+        canvas.onpointerleave=()=>{if(hoveredEntry===entry&&setHoveredPoint(null))renderStructureReadout();};
         return entry;
       });
-      entryByName=new Map(entries.map(entry=>[entry.group.name,entry]));
+      for(const entry of entries)entryByName.set(entry.group.name,entry);
       gestures.attachWheel(rows.querySelector('.dist-axis'));
       rows.addEventListener('scroll',requestPaint,{passive:true});
       observer=new ResizeObserver(measureDistribution);observer.observe(rows);
@@ -309,6 +334,7 @@
     function disposeDistribution(){
       scatterCleanup?.();scatterCleanup=null;gestures.cancel();if(frame){cancelAnimationFrame(frame);frame=0;}
       observer?.disconnect();observer=null;rows=null;entries=[];entryByName.clear();paintedDomain=null;
+      hoveredEntry=null;selectedHeat='';
     }
     function draw(){
       const scroll=body.querySelector('.structure-rows')?.scrollTop||0;disposeDistribution();body.dataset.mobileMode=s.structureMobile;
@@ -344,7 +370,8 @@
         canvas.onclick=e=>{
           const i=column(canvas,e);
           clearStructureSelection();const mark=document.createElement('span');mark.className='structure-heat-marker';mark.style.left=100*i/summary.dates.length+'%';mark.style.width=100/summary.dates.length+'%';canvas.parentElement.append(mark);
-          body.querySelector('.structure-selection').textContent=gLabel(canvas.dataset.heatGroup,summary.dates[i],values[i]);
+          selectedHeat=gLabel(canvas.dataset.heatGroup,summary.dates[i],values[i]);
+          renderStructureReadout();
         };
       });
       const gLabel=(name,date,value)=>name+' · '+date+' · 5日超额 '+(finite(value)?num(value)+' 个百分点':'—');
