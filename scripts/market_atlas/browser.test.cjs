@@ -513,6 +513,35 @@ const server=http.createServer((req,res)=>{
   }),'Touch double-tap did not reset zoom');
   await page.evaluate(()=>{window.atlasHitFixture.destroy();document.getElementById('atlas-hit-fixture').remove();delete window.atlasHitFixture;});
 
+  // Include gaps where the intraday candle and the change from the previous close disagree.
+  const priceAndVolumeColors=await page.evaluate(()=>{
+    const host=document.createElement('section');
+    document.querySelector('.atlas-app').append(host);
+    const dates=['2026-09-17','2026-09-18','2026-09-21','2026-09-22','2026-09-23'];
+    const stock={
+      open:[12,9,10,null,11],close:[11,10,10,12,12],
+      high:[13,11,11,null,null],low:[10,8,9,null,10],
+      daily:[5,-3,2,-1,-1],volume:[80,90,70,95,100],amount:[8,9,7,9.5,10],
+    };
+    const series=[{id:'price',name:'收盘价',values:stock.close}];
+    const results=[];
+    for(const volume of [stock.volume,dates.map(()=>null)]){
+      const chart=new AtlasCharts.Chart(host,{dates,series,stock:{...stock,volume},kind:'candles',label:'量价同色测试',unit:'元'});
+      const wickColors=[...chart.svg.querySelectorAll('.plot-data path[stroke-width="1.1"]')].map(el=>el.getAttribute('stroke'));
+      const closeOnlyColors=[...chart.svg.querySelectorAll('.plot-data circle')].map(el=>el.getAttribute('fill'));
+      const volumeColors=[...chart.svg.querySelectorAll('.plot-volume rect')].map(el=>el.getAttribute('fill'));
+      results.push({price:[...wickColors,...closeOnlyColors],volume:volumeColors});
+      chart.destroy();
+    }
+    host.remove();
+    return results;
+  });
+  const expectedColors=['var(--candle-fall)','var(--candle-rise)','var(--muted)','var(--muted)','var(--candle-rise)'];
+  for(const {price,volume} of priceAndVolumeColors){
+    assert.deepEqual(price,expectedColors,'The price direction must compare close with open');
+    assert.deepEqual(volume,price,'Volume and amount bars must use the same colors as the candles');
+  }
+
   assert.equal(await page.evaluate(()=>window.atlasHistoryWrites),1,'Ordinary interactions re-entered the browser history pipeline');assert.equal(documents,1,'Chart interactions reloaded the document');assert.deepEqual(await page.evaluate(()=>window.atlasAddressWrites),[],'Chart interactions rewrote the browser address');
   // This home-page color check should exercise the fallback font without depending on an external CDN.
   await page.route('https://fontsapi.zeoseven.com/285/main/result.css',route=>route.fulfill({contentType:'text/css',body:''}));

@@ -4,6 +4,10 @@
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number=(v,d=2)=>finite(v)?v.toLocaleString('zh-CN',{maximumFractionDigits:d,minimumFractionDigits:d}):'—';
   const axisNumber=v=>finite(v)?v.toLocaleString('zh-CN',{maximumFractionDigits:12}):'—';
+  function candleColor(open,close){
+    if(!finite(open)||!finite(close)||close===open)return 'var(--muted)';
+    return close>open?'var(--candle-rise)':'var(--candle-fall)';
+  }
   let axisContext;
   function measureAxis(labels){
     const size=root.innerWidth<=760?11:12;
@@ -390,13 +394,13 @@
         const s=this.stock,cw=Math.max(1,Math.min(38,this.plotXWidth/Math.max(1,this.view[1]-this.view[0]+1)*.75));
         for(let i=a;i<=b;i++){
           if(!completeBar(i,cw))continue;
-          const c=s.close[i],o=s.open[i],h=s.high[i],l=s.low[i],color=c>=o?'var(--candle-rise)':'var(--candle-fall)';
+          const c=s.close[i],o=s.open[i],h=s.high[i],l=s.low[i],color=candleColor(o,c);
           if([c,o,h,l].every(finite)){
             const x=this.X(i),yo=this.Y(o),yc=this.Y(c),top=Math.min(yo,yc),bottom=Math.max(yo,yc);
             html+=`<path d="M${x},${this.Y(h)}V${top} M${x},${bottom}V${this.Y(l)}" stroke="${color}" stroke-width="1.1"/>`;
             if(bottom-top<1)html+=`<path d="M${x-cw/2},${top}H${x+cw/2}" stroke="${color}" stroke-width="1.2"/>`;
             else html+=`<rect x="${x-cw/2}" y="${top}" width="${cw}" height="${bottom-top}" fill="${c>o&&cw>=3?'none':color}" stroke="${color}" stroke-width="1.1"/>`;
-          }else if(finite(c))html+=`<circle cx="${this.X(i)}" cy="${this.Y(c)}" r="1.6" fill="var(--plot-main)"/>`;
+          }else if(finite(c))html+=`<circle cx="${this.X(i)}" cy="${this.Y(c)}" r="1.6" fill="${color}"/>`;
         }
       }
       for(const s of this.series){if(this.kind==='candles'&&s.id==='price')continue;html+=`<path class="data-line" d="${path(s.values,this.X,this.Y,Math.max(0,a-1),Math.min(this.dates.length-1,b+1))}" data-series="${escape(s.id)}" data-reference="${!!s.reference}" stroke-dasharray="${s.dash||''}" stroke="${s.color||'var(--plot-main)'}" stroke-width="${traceWidth(!!s.reference)}"/>`;}
@@ -425,10 +429,19 @@
       }
       html+='</g></g>';
       if(this.stock&&this.kind==='candles') {
-        const volume=this.stock.volume.some(finite)?this.stock.volume:this.stock.amount,unit=this.stock.volume.some(finite)?'万股':'亿元',top=g.bottom+10,bottom=this.h-34;let max=0;
+        const s=this.stock,hasVolume=s.volume.some(finite),volume=hasVolume?s.volume:s.amount;
+        const unit=hasVolume?'成交量 / 万股':'成交额 / 亿元',top=g.bottom+10,bottom=this.h-34;
+        let max=0;
         for(let i=a;i<=b;i++)if(finite(volume[i]))max=Math.max(max,volume[i]);
-        html+=`<text class="axis-unit" x="${g.left}" y="${top+10}">${unit==='万股'?'成交量':'成交额'} / ${unit}</text>`;
-        html+='<g class="plot-volume">';for(let i=a;i<=b;i++)if(finite(volume[i])&&max>0){const h=volume[i]/max*Math.max(0,bottom-top-14),cw=Math.max(1,Math.min(34,this.plotXWidth/Math.max(1,this.view[1]-this.view[0]+1)*.70));if(!completeBar(i,cw))continue;html+=`<rect x="${this.X(i)-cw/2}" y="${bottom-h}" width="${cw}" height="${h}" fill="${this.stock.daily[i]>=0?'var(--candle-rise)':'var(--candle-fall)'}" opacity=".45"/>`;}html+='</g>';
+        html+=`<text class="axis-unit" x="${g.left}" y="${top+10}">${unit}</text><g class="plot-volume">`;
+        const cw=Math.max(1,Math.min(34,this.plotXWidth/Math.max(1,this.view[1]-this.view[0]+1)*.70));
+        const availableHeight=Math.max(0,bottom-top-14);
+        if(max>0)for(let i=a;i<=b;i++){
+          if(!finite(volume[i])||!completeBar(i,cw))continue;
+          const h=volume[i]/max*availableHeight,color=candleColor(s.open[i],s.close[i]);
+          html+=`<rect x="${this.X(i)-cw/2}" y="${bottom-h}" width="${cw}" height="${h}" fill="${color}" opacity=".45"/>`;
+        }
+        html+='</g>';
       }
       this.lastStyleKey=null;this.svg.innerHTML=html+'<g class="plot-overlay"></g>';this.surface.classList.toggle('can-pan',this.canPan());this.surface.classList.toggle('can-pan-y',!!this.yView);this.svg.setAttribute('aria-label',this.label+'；点按或长按查值，双指或滚轮缩放，双击复原。');
       this.svg.dataset.start=String(this.view[0]);this.svg.dataset.end=String(this.view[1]);this.updateOverlay();this.updateValues();
