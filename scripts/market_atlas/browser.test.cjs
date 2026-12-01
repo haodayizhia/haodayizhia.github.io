@@ -170,7 +170,7 @@ const server=http.createServer((req,res)=>{
   const initialScroll=await scrollTop();
   const waitForScroll=y=>p.waitForFunction(y=>document.querySelector('#structureBody .structure-rows').scrollTop>y,y);
   await plot.hover();
-  await p.mouse.wheel(0,100);
+  await p.mouse.wheel(0,32);
   await waitForScroll(initialScroll);
   assert.deepEqual(await scale(),original,'Plain wheel inside the canvas should scroll without zooming');
 
@@ -187,7 +187,7 @@ const server=http.createServer((req,res)=>{
   assert.equal(await scrollTop(),beforeZoom,'Ctrl + wheel must zoom without scrolling');
 
   const narrowed=await scale();
-  await p.mouse.wheel(0,60);
+  await p.mouse.wheel(0,32);
   await waitForScroll(beforeZoom);
   assert.deepEqual(await scale(),narrowed,'Releasing Ctrl must allow scrolling at the same pointer position');
 
