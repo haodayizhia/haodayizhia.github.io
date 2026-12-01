@@ -269,7 +269,12 @@ const server=http.createServer((req,res)=>{
   assert.equal(await marker.count(),1,'The locked point must be marked on its row');
   assert.ok(await action.isVisible());
   const lockedDot=await dotGeometry(marker);
-  assert.notEqual(lockedDot.boxShadow,'none','The locked point needs its own ring');
+  const lockedRing=await marker.evaluate(el=>{
+   const {outlineWidth,outlineStyle,outlineOffset}=getComputedStyle(el);
+   return [outlineWidth,outlineStyle,outlineOffset];
+  });
+  assert.deepEqual(lockedRing,['2px','solid','2px'],'The locked point needs a visible, separate ring');
+  assert.notEqual(lockedDot.boxShadow,'none','The ring gap needs a background at dense points');
   if(mobile){
    assert.ok((await action.boundingBox()).height>=40,'The daily chart action needs a full touch target');
    assert.equal(await preview.count(),0);
