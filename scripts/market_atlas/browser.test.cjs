@@ -243,7 +243,13 @@ const server=http.createServer((req,res)=>{
   const first=await spot(2);assert.ok(first,'Expected a visible stock point');
   const stored=()=>p.evaluate(()=>AtlasWorkspace.state.structurePoint||'');
   const marker=rows.locator('.dist-selected-marker:not([hidden])');
+  const preview=rows.locator('.dist-hover-marker:not([hidden])');
+  const dotGeometry=dot=>dot.evaluate(el=>{
+   const {width,height,boxShadow}=getComputedStyle(el);
+   return {width,height,boxShadow,left:el.style.left};
+  });
   const checkCode=async code=>assert.ok((await readout.textContent()).includes(code));
+  let hoverDot,hoverHeight;
   if(mobile){
    await p.touchscreen.tap(first.x,first.y);
   }else{
@@ -251,7 +257,9 @@ const server=http.createServer((req,res)=>{
    await p.mouse.move(first.x,first.y);
    await checkCode(first.code);
    assert.equal(await stored(),'','Hover must not persist the stock selection');
-   assert.equal(await action.count(),0,'Hover should show just the readout');
+   assert.ok(await action.isHidden(),'Preview must hide the daily chart action');
+   hoverDot=await dotGeometry(preview);
+   hoverHeight=(await readout.boundingBox()).height;
    assert.equal(await p.evaluate(()=>scrollY),previousScroll,'Hover must not scroll the page');
    assert.equal(await rows.locator('.dist-plot[title]').count(),0,'Canvas hover must not open a native tooltip');
    await p.mouse.click(first.x,first.y);
@@ -260,13 +268,22 @@ const server=http.createServer((req,res)=>{
   assert.equal(await stored(),first.code);
   assert.equal(await marker.count(),1,'The locked point must be marked on its row');
   assert.ok(await action.isVisible());
-  if(!mobile){
+  const lockedDot=await dotGeometry(marker);
+  assert.notEqual(lockedDot.boxShadow,'none','The locked point needs its own ring');
+  if(mobile){
+   assert.ok((await action.boundingBox()).height>=40,'The daily chart action needs a full touch target');
+   assert.equal(await preview.count(),0);
+  }else{
+   assert.equal(hoverDot.boxShadow,'none','Only the locked point should have a ring');
+   assert.deepEqual({...lockedDot,boxShadow:'none'},hoverDot,'The two dots must share a size and center');
+   assert.equal((await readout.boundingBox()).height,hoverHeight,'Locking a preview should preserve readout height');
    const next=await spot(3);assert.ok(next&&next.code!==first.code,'Expected a point on a different row');
    await p.mouse.move(next.x,next.y);
    await checkCode(next.code);
    assert.equal(await stored(),first.code,'Preview must preserve the previously locked stock');
    assert.equal(await marker.count(),1);
-   assert.equal(await action.count(),0);
+   assert.ok(await action.isHidden());
+   assert.equal((await readout.boundingBox()).height,hoverHeight);
    await p.mouse.move(2,2);
    await checkCode(first.code);
    assert.ok(await action.isVisible());

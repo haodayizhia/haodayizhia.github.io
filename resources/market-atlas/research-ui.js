@@ -132,20 +132,20 @@
     return `<div class="heat-axis">${indices.map((i,j)=>`<span class="${j===0?'first':j===indices.length-1?'last':''}" style="left:${100*(i+.5)/n}%">${dates[i].slice(5)}</span>`).join('')}</div>`;
   }
   function distribution(group){
-    return `<canvas class="dist-plot" role="img" aria-label="${esc(group.name)} 20日成分股收益分布"></canvas><span class="dist-selected-marker" hidden aria-hidden="true"></span>`;
+    return `<canvas class="dist-plot" role="img" aria-label="${esc(group.name)} 20日成分股收益分布"></canvas><span class="dist-hover-marker" hidden aria-hidden="true"></span><span class="dist-selected-marker" hidden aria-hidden="true"></span>`;
   }
-  // Draw the same statistics and every individual return, using CSS pixel
-  // dimensions and a HiDPI backing store. Symbols keep their size while zooming.
-  // Selection is a separate DOM overlay, independent of Canvas repaint and
-  // visibility culling. Its center uses exactly the same return mapping.
+  // Both overlays use the same return mapping as the canvas and update without repainting it.
+  function placeDistributionMarker(marker,point,domain){
+    const visible=!!point&&!!domain&&within(point.value,domain);
+    marker.hidden=!visible;
+    if(visible)marker.style.left=distributionX(point.value,domain)+'%';
+  }
   function syncDistributionSelection(entry,selected,domain){
     const chosen=selected?.industry===entry.group.name;
     entry.row.classList.toggle('dist-row-selected',chosen);
-    const visible=chosen&&within(selected.value,domain);
-    entry.marker.hidden=!visible;
-    if(visible)entry.marker.style.left=distributionX(selected.value,domain)+'%';
+    placeDistributionMarker(entry.marker,chosen?selected:null,domain);
   }
-  function paintDistribution(ctx,width,height,points,group,market,domain,ticks,colors,hover){
+  function paintDistribution(ctx,width,height,points,group,market,domain,ticks,colors){
     const X=v=>distributionX(v,domain)*width/100;
     const guide=(v,color,lineWidth,alpha=1,dash=[],top=0,bottom=height)=>{
       if(!within(v,domain))return;
@@ -168,7 +168,6 @@
     guide(group.median.at(-1),colors.main,2.5,1,[],11,23);
     const sector=group.sector.at(-1);
     if(within(sector,domain)){const x=X(sector),r=3*Math.SQRT2;ctx.fillStyle=colors.gold;ctx.globalAlpha=1;ctx.beginPath();ctx.moveTo(x,4-r);ctx.lineTo(x+r,4);ctx.lineTo(x,4+r);ctx.lineTo(x-r,4);ctx.closePath();ctx.fill();}
-    if(hover&&within(hover.value,domain)){ctx.globalAlpha=1;ctx.fillStyle=colors.gold;ctx.strokeStyle=colors.ink;ctx.lineWidth=1;ctx.beginPath();ctx.arc(X(hover.value),17,2.6,0,Math.PI*2);ctx.fill();ctx.stroke();}
     ctx.globalAlpha=1;ctx.setLineDash([]);
   }
   // Points share a single horizontal line. Use a generous horizontal
@@ -200,7 +199,7 @@
     const fullDomain=extent(points.map(p=>p.value).concat(summary.groups.map(g=>g.sector.at(-1)),pool));let domain=[...fullDomain];
     const zoomed=()=>domain[0]!==fullDomain[0]||domain[1]!==fullDomain[1];
     const groupByName=new Map(summary.groups.map(g=>[g.name,g]));
-    const colorTokens={muted:'--muted',teal:'--plot-teal',blue:'--plot-blue',range:'--plot-range',slate:'--plot-slate',main:'--plot-main',gold:'--plot-gold',ink:'--ink'};
+    const colorTokens={muted:'--muted',teal:'--plot-teal',blue:'--plot-blue',range:'--plot-range',slate:'--plot-slate',main:'--plot-main',gold:'--plot-gold'};
     const pointById=new Map(points.map(p=>[String(p.i),p]));
     let frame=0,rows=null,entries=[],width=0,dpr=1,colors=null,paintedDomain=null,paintedTicks=[],revision=0,observer=null,scatterCleanup=null;
     let selectedPoint=null,hoveredEntry=null,selectedHeat='';
@@ -213,7 +212,7 @@
       read.classList.toggle('is-preview',!!point&&!locked);
       read.setAttribute('aria-live',point&&!locked?'off':'polite');
       if(!point){read.textContent=selectedHeat;return;}
-      read.innerHTML=pointRead(point,summary)+(locked?' <button class="point-open">查看日线 ↗</button>':'');
+      read.innerHTML=`<span>${pointRead(point,summary)}</span><button class="point-open"${locked?'':' disabled'}>查看日线 ↗</button>`;
       if(locked)read.querySelector('.point-open').onclick=()=>options.openStock(point.code);
     }
     function setHoveredPoint(entry,point=null){
@@ -223,10 +222,9 @@
         if(!item)continue;
         item.hover=item===next?point:null;
         item.canvas.style.cursor=item.hover?'pointer':'';
-        item.revision=-1;
+        placeDistributionMarker(item.hoverMarker,item.hover,paintedDomain);
       }
       hoveredEntry=next;
-      requestPaint();
       return true;
     }
     function selectPoint(p,scroll=false){
@@ -270,7 +268,7 @@
       if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
       const ctx=canvas.getContext('2d');
       ctx.setTransform(pw/width,0,0,ph/28,0,0);
-      paintDistribution(ctx,width,28,entry.points,entry.group,pool,paintedDomain,paintedTicks,colors,entry.hover);
+      paintDistribution(ctx,width,28,entry.points,entry.group,pool,paintedDomain,paintedTicks,colors);
       entry.revision=revision;
     }
     function measureDistribution(){
@@ -315,7 +313,7 @@
       rows=body.querySelector('.structure-rows');if(!rows)return;
       const style=getComputedStyle(host);colors=Object.fromEntries(Object.entries(colorTokens).map(([key,token])=>[key,style.getPropertyValue(token).trim()]));
       entries=[...rows.querySelectorAll('[data-dist-group]')].map(el=>{
-        const name=el.dataset.distGroup,canvas=el.querySelector('canvas'),entry={canvas,marker:el.querySelector('.dist-selected-marker'),row:el.parentElement,group:groupByName.get(name),points:byGroup.get(name)||[],revision:-1,hover:null};
+        const name=el.dataset.distGroup,canvas=el.querySelector('canvas'),entry={canvas,marker:el.querySelector('.dist-selected-marker'),hoverMarker:el.querySelector('.dist-hover-marker'),row:el.parentElement,group:groupByName.get(name),points:byGroup.get(name)||[],revision:-1,hover:null};
         canvas._distributionEntry=entry;gestures.attachWheel(canvas);
         canvas.onpointerenter=canvas.onpointermove=e=>{
           if(e.buttons||e.pointerType==='touch')return;

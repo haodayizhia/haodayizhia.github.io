@@ -198,7 +198,12 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 .heat-axis .first{transform:none}.heat-axis .last{transform:translateX(-100%)}.heat-axis .first:after{left:0}.heat-axis .last:after{left:100%}.dist-axis{cursor:ew-resize}.dist-axis,.dist-plot{touch-action:pan-y;user-select:none;-webkit-user-select:none}.dist-plot{cursor:grab}.dist-dragging .dist-plot,.dist-dragging .dist-axis,.dist-dragging .dist-point{cursor:grabbing}.dist-axis:focus-visible{outline:1px solid var(--muted);outline-offset:2px}
 .dist-plot{display:block;width:100%;height:28px;overflow:hidden}.dist-guide,.dist-range,.dist-point,.dist-diamond{position:absolute;pointer-events:none}.dist-guide{top:0;bottom:0;border-left:1px solid var(--muted)}.dist-grid{opacity:.13}.dist-plot .dist-zero{width:1px;border:0;transform:translateX(-50%);background:repeating-linear-gradient(to bottom,var(--muted) 0 4px,transparent 4px 7px);opacity:.65}.dist-plot .dist-market{width:1.5px;border:0;transform:translateX(-50%);background:repeating-linear-gradient(to bottom,var(--plot-teal) 0 1.5px,transparent 1.5px 4px)}.dist-plot .dist-median{top:11px;bottom:auto;height:12px;width:2.5px;border:0;transform:translateX(-50%);background:var(--plot-main)}.dist-range{top:15px;height:4px;border-radius:2px;background:var(--plot-blue);opacity:.55}.dist-point{top:17px;width:4.4px;height:4.4px;transform:translate(-50%,-50%);border-radius:50%;background:var(--plot-slate);opacity:.8;cursor:pointer;pointer-events:auto}.dist-point:hover{background:var(--plot-gold);outline:1px solid var(--ink);z-index:1}.dist-diamond{top:4px;width:6px;height:6px;background:var(--plot-gold);transform:translate(-50%,-50%) rotate(45deg)}
 .structure-up small{font-size:10px;color:var(--muted)}.structure-row .structure-up{text-align:right;white-space:nowrap}
+.structure-selection:has(> .point-open){display:grid;grid-template-columns:minmax(0,max-content) auto;justify-content:start;align-items:center;gap:6px}
+.structure-selection > span{overflow-wrap:anywhere}
+.atlas-app .structure-selection > .point-open{min-height:28px;padding:0 6px;white-space:nowrap}
 .structure-selection.is-preview{pointer-events:none}
+.structure-selection.is-preview > .point-open{visibility:hidden}
+@media(pointer:coarse){.atlas-app .structure-selection > .point-open{min-height:40px}}
 .dist-wheel-hint{display:none}
 @media(hover:hover) and (pointer:fine){
   .structure-rows{--dist-wheel-tint:12%}
@@ -264,9 +269,11 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 /* Dense scatter marks use Canvas; axes, labels and selected marks remain vector. */
 .point-dots{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.point-surface>.point-plot{position:relative}
 
-/* Persistent selected constituent: overlay the exact point without moving data. */
-.structure-row [data-dist-group]{position:relative;min-width:0;isolation:isolate}.dist-selected-marker{position:absolute;top:17px;z-index:2;box-sizing:border-box;width:10px;height:10px;transform:translate(-50%,-50%);border-radius:50%;background:var(--plot-gold);border:1.5px solid var(--ink);box-shadow:0 0 0 2px var(--bg);pointer-events:none}.dist-selected-marker[hidden]{display:none!important}.atlas-app .dist-row-selected .structure-name{color:var(--plot-blue);font-weight:650}
-@media(pointer:coarse){.dist-selected-marker{width:12px;height:12px}}
+/* The same dot marks both states. Only the locked dot gets a ring. */
+.structure-row [data-dist-group]{position:relative;min-width:0;isolation:isolate}
+.dist-hover-marker,.dist-selected-marker{position:absolute;top:17px;z-index:1;box-sizing:border-box;width:6px;height:6px;transform:translate(-50%,-50%);border-radius:50%;background:var(--plot-gold);border:1px solid var(--ink);pointer-events:none}
+.dist-selected-marker{z-index:2;box-shadow:0 0 0 1px var(--bg),0 0 0 2px var(--plot-gold)}
+.atlas-app .dist-row-selected .structure-name{color:var(--plot-blue);font-weight:650}
 
 /* Relative-return chart: actual curves above, supporting cumulative returns below. */
 #stockRelative .readout-primary{grid-template-columns:minmax(0,1fr);gap:6px}
