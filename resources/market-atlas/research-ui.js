@@ -23,7 +23,7 @@
     return AtlasCharts.ticks(domain[0],domain[1],4).filter(v=>within(v,domain));
   }
   function distributionAxis(domain){
-    return `<div class="dist-axis" tabindex="0" role="group" aria-label="20日收益共享横轴" title="滚轮缩放 · 拖动平移 · 双指缩放 · 双击复原；键盘 + / − / ← / → / 0">${distributionTicks(domain).map(v=>`<span style="${at(v,domain)}">${num(v,1)}%</span>`).join('')}</div>`;
+    return `<div class="dist-axis" tabindex="0" role="group" aria-label="20日收益共享横轴" title="滚轮翻行 · Ctrl + 滚轮缩放 · 拖动平移 · 双指缩放 · 双击复原；键盘 + / − / ← / → / 0">${distributionTicks(domain).map(v=>`<span style="${at(v,domain)}">${num(v,1)}%</span>`).join('')}</div>`;
   }
   // Transform one shared domain. The original anchor remains under the pointer,
   // unless the requested view would extend beyond the complete data range.
@@ -108,7 +108,7 @@
     // The rest of the table can scroll natively without waiting for this handler.
     const wheel=e=>{
       const target=e.currentTarget;
-      if(!e.deltaY)return;
+      if(!e.ctrlKey||!e.deltaY)return;
       e.preventDefault();clearTap();
       const rect=target.getBoundingClientRect(),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?Math.max(1,rect.width):1);
       const anchor=fraction(e.clientX,rect);
@@ -327,10 +327,10 @@
         <div class="structure-legend structure-legend-inline">
           <span class="sr-heat heat-legend"><i class="heat-key"></i> 落后 / 领先</span>
           <span class="sr-dist dist-legend"><span><i class="legend-point"></i>个股</span><span><i class="legend-range"></i>中间约80%</span><span><i class="legend-median"></i>中位数</span><span><i class="legend-diamond"></i>行业收益（同样本）</span><span><i class="legend-market"></i>股票池收益</span><span><i class="legend-zero"></i>零收益</span></span>
-          <details class="structure-method"><summary>统计口径</summary><div>5日超额为行业与股票池5日收益之差（百分点）；颜色饱和于 ±18。P10–P90 为第10至90百分位（中间约80%的成分股收益范围）。个股20日累计收益须有21个连续有效收盘价；行业收益仅对同一窗口内这些有效成分股每日等权、逐日复利，无有效样本则留空。股票池参考线、5日超额、20日领先天数仍按每日有效样本计算。上涨占比为正收益家数 / 有效家数。点行业深入、点个股查值；顶部选择观察日。成分分布：滚轮或双指横向缩放，横向拖动平移，双击复原。20日领先天数统计行业日收益超过股票池日收益的天数；20日超额为同样本行业收益与股票池20日收益之差；各排序均基于当前观察日。</div></details>
+          <details class="structure-method"><summary>统计口径</summary><div>5日超额为行业与股票池5日收益之差（百分点）；颜色饱和于 ±18。P10–P90 为第10至90百分位（中间约80%的成分股收益范围）。个股20日累计收益须有21个连续有效收盘价；行业收益仅对同一窗口内这些有效成分股每日等权、逐日复利，无有效样本则留空。股票池参考线、5日超额、20日领先天数仍按每日有效样本计算。上涨占比为正收益家数 / 有效家数。点行业深入、点个股查值；顶部选择观察日。成分分布：普通滚轮上下翻行，Ctrl + 滚轮或双指横向缩放，横向拖动平移，双击复原。20日领先天数统计行业日收益超过股票池日收益的天数；20日超额为同样本行业收益与股票池20日收益之差；各排序均基于当前观察日。</div></details>
         </div>
         <div class="structure-rows" data-mobile-mode="${esc(s.structureMobile)}"><div class="structure-row structure-columns"><span>行业</span><div class="sr-heat"><div class="structure-col-title">5日超额收益（百分点）</div>${heatAxis(summary.dates)}</div><div class="sr-dist"><div class="structure-col-title">20日个股收益分布（%）${zoomed()?' · 缩放中':''}</div>
-          <span class="dist-wheel-hint" aria-hidden="true"><span class="dist-wheel-scroll">滚轮滚动列表</span><span class="dist-wheel-zoom">滚轮缩放</span></span>
+          <span class="dist-wheel-hint" aria-hidden="true"><span class="dist-wheel-scroll">滚轮滚动列表</span><span class="dist-wheel-zoom">Ctrl + 滚轮缩放</span></span>
           ${distributionAxis(domain)}</div><span>20日上涨占比</span></div>${groups.map(g=>{
           return `<div class="structure-row"><button class="structure-name" data-group="${esc(g.name)}" title="${esc(g.name)} · 20日领先 ${wins(g.wins.at(-1))} 天 · 5日超额 ${finite(g.excess5.at(-1))?num(g.excess5.at(-1))+' 个百分点':'—'} · 20日超额 ${finite(diff(g.sector.at(-1),pool))?num(diff(g.sector.at(-1),pool))+' 个百分点':'—'} · 行业 ${pct(g.sector.at(-1))}">${esc(g.name)}</button><div class="sr-heat"><canvas class="structure-heat" data-heat-group="${esc(g.name)}" aria-label="5日超额历史"></canvas></div><div class="sr-dist" data-dist-group="${esc(g.name)}">${distribution(g)}</div><span class="structure-up" title="近20日正收益家数 / 有效家数">${g.count.at(-1)?num(100*g.up.at(-1)/g.count.at(-1),1)+'%':'—'} <small>(${g.up.at(-1)}/${g.count.at(-1)})</small></span></div>`;
         }).join('')}</div><div class="structure-selection" aria-live="polite"></div>`;

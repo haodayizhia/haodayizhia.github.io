@@ -131,7 +131,7 @@ const server=http.createServer((req,res)=>{
  }
  async function checkDistributionWheelHint(p){
   const rows=p.locator('#structureBody .structure-rows');
-  const plot=rows.locator('.dist-plot').nth(2),other=rows.locator('.dist-plot').nth(3);
+  const plot=rows.locator('.dist-plot').nth(6),other=rows.locator('.dist-plot').nth(7);
   const hint=rows.locator('.dist-wheel-hint'),axis=rows.locator('.dist-axis');
   const zoom=hint.locator('.dist-wheel-zoom'),scroll=hint.locator('.dist-wheel-scroll');
   const title=rows.locator('.structure-columns .sr-dist .structure-col-title');
@@ -147,7 +147,8 @@ const server=http.createServer((req,res)=>{
    const box=await plot.boundingBox(),y=box.y+box.height/2;
    assert.equal(await fill(plot),clear,'The idle canvas must have no tint');
    await p.mouse.move(box.x+box.width-2,y);
-   assert.ok(await zoom.isVisible(),'Wheel zoom must be signalled at the canvas edge, also on blank space');
+   assert.ok(await zoom.isVisible(),'The shortcut must be visible even on blank canvas space');
+   assert.equal(await zoom.textContent(),'Ctrl + 滚轮缩放');
    const color=await fill(plot);
    assert.notEqual(color,clear);
    assert.equal(await fill(other),clear,'Only the hovered canvas should be tinted');
@@ -164,18 +165,54 @@ const server=http.createServer((req,res)=>{
   assert.notEqual(colors[0],colors[1],'Light and dark themes should use their respective tint');
   await p.locator('button[data-theme]').click();
   await plot.scrollIntoViewIfNeeded();
-  const original=await scale(),box=await plot.boundingBox(),y=box.y+box.height/2;
+  const original=await scale();
   const scrollTop=()=>rows.evaluate(el=>el.scrollTop);
   const initialScroll=await scrollTop();
-  await p.mouse.move(box.x+box.width-2,y);await p.mouse.wheel(0,-160);
+  const waitForScroll=y=>p.waitForFunction(y=>document.querySelector('#structureBody .structure-rows').scrollTop>y,y);
+  await plot.hover();
+  await p.mouse.wheel(0,100);
+  await waitForScroll(initialScroll);
+  assert.deepEqual(await scale(),original,'Plain wheel inside the canvas should scroll without zooming');
+
+  await plot.hover();
+  const beforeZoom=await scrollTop();
+  const ctrlWheel=async delta=>{
+   await p.keyboard.down('Control');
+   try{await p.mouse.wheel(0,delta);}
+   finally{await p.keyboard.up('Control');}
+  };
+  await ctrlWheel(-200);
   await p.waitForFunction(()=>document.querySelector('#structureBody .structure-columns .sr-dist .structure-col-title').textContent.includes('缩放中'));
   assert.notDeepEqual(await scale(),original);
-  assert.equal(await scrollTop(),initialScroll,'Wheel inside the canvas must zoom without scrolling');
+  assert.equal(await scrollTop(),beforeZoom,'Ctrl + wheel must zoom without scrolling');
+
   const narrowed=await scale();
-  await p.mouse.move(box.x+box.width+2,y);await p.mouse.wheel(0,130);
-  await p.waitForFunction(y=>document.querySelector('#structureBody .structure-rows').scrollTop>y,initialScroll);
-  assert.deepEqual(await scale(),narrowed,'Wheel just outside the canvas must scroll without changing the scale');
-  await axis.hover();assert.ok(await zoom.isVisible(),'The existing axis should also signal zoom');
+  await p.mouse.wheel(0,60);
+  await waitForScroll(beforeZoom);
+  assert.deepEqual(await scale(),narrowed,'Releasing Ctrl must allow scrolling at the same pointer position');
+
+  await plot.hover();
+  const box=await plot.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+  const beforePan=await scrollTop();
+  await p.mouse.move(x,y);await p.mouse.down();
+  await p.mouse.move(x-65,y,{steps:5});await p.mouse.up();
+  await p.waitForFunction(previous=>{
+   const ticks=[...document.querySelectorAll('#structureBody .dist-axis span')].map(tick=>[tick.textContent,tick.style.left]);
+   return JSON.stringify(ticks)!==JSON.stringify(previous);
+  },narrowed);
+  assert.equal(await scrollTop(),beforePan,'Horizontal drag must not scroll the list');
+
+  await axis.hover();
+  assert.ok(await zoom.isVisible(),'The axis should advertise the same shortcut');
+  const panned=await scale(),beforeAxisWheel=await scrollTop();
+  await p.mouse.wheel(0,80);
+  await waitForScroll(beforeAxisWheel);
+  assert.deepEqual(await scale(),panned,'Plain wheel on the axis must also scroll the list');
+  await ctrlWheel(-120);
+  await p.waitForFunction(previous=>{
+   const ticks=[...document.querySelectorAll('#structureBody .dist-axis span')].map(tick=>[tick.textContent,tick.style.left]);
+   return JSON.stringify(ticks)!==JSON.stringify(previous);
+  },panned);
   await axis.dblclick();
   await p.waitForFunction(()=>!document.querySelector('#structureBody .structure-columns .sr-dist .structure-col-title').textContent.includes('缩放中'));
   assert.deepEqual(await scale(),original);
