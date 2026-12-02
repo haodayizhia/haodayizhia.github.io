@@ -143,7 +143,7 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 /* Share the original directional colors with the stock quote and candles. */
 .atlas-app{--candle-rise:var(--rise);--candle-fall:var(--fall)}
 .candle-extreme{fill:var(--ink);font:11px Inter,"Segoe UI","Microsoft YaHei",sans-serif;paint-order:stroke;stroke:var(--bg);stroke-width:2.5px;stroke-linejoin:round;pointer-events:none}
-.candle-extreme-guide{fill:none;stroke:var(--muted);stroke-width:1;pointer-events:none}
+.candle-extreme-guide{fill:none;stroke:var(--muted);stroke-width:1;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 
 /* Signed return is emphasized without changing the shared readout layout. */
 .readout-row strong.readout-rise{color:var(--candle-rise)}

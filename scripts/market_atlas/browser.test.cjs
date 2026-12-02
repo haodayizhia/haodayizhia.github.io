@@ -600,11 +600,11 @@ const server=http.createServer((req,res)=>{
   const priceAndVolumeColors=await page.evaluate(()=>{
     const host=document.createElement('section');
     document.querySelector('.atlas-app').append(host);
-    const dates=['2026-09-17','2026-09-18','2026-09-21','2026-09-22','2026-09-23'];
+    const dates=['2026-09-17','2026-09-18','2026-09-21','2026-09-22','2026-09-23','2026-09-24','2026-09-25'];
     const stock={
-      open:[12,9,10,null,11],close:[11,10,10,12,12],
-      high:[13,11,11,null,null],low:[10,8,9,null,10],
-      daily:[5,-3,2,-1,-1],volume:[80,90,70,95,100],amount:[8,9,7,9.5,10],
+      open:[12,9,10,10,10,null,11],close:[11,10,10,10,10,12,12],
+      high:[13,11,10,10,11,null,null],low:[10,8,10,10,9,null,10],
+      daily:[5,-3,10,-10,0,-1,-1],volume:[80,90,70,65,60,95,100],amount:[8,9,7,6.5,6,9.5,10],
     };
     const series=[{id:'price',name:'收盘价',values:stock.close}];
     const results=[];
@@ -619,9 +619,9 @@ const server=http.createServer((req,res)=>{
     host.remove();
     return results;
   });
-  const expectedColors=['var(--candle-fall)','var(--candle-rise)','var(--muted)','var(--muted)','var(--candle-rise)'];
+  const expectedColors=['var(--candle-fall)','var(--candle-rise)','var(--candle-rise)','var(--candle-fall)','var(--muted)','var(--muted)','var(--candle-rise)'];
   for(const {price,volume} of priceAndVolumeColors){
-    assert.deepEqual(price,expectedColors,'The price direction must compare close with open');
+    assert.deepEqual(price,expectedColors,'The price direction must compare close with open, falling back to daily return when equal');
     assert.deepEqual(volume,price,'Volume and amount bars must use the same colors as the candles');
   }
 

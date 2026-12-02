@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const{Chart,geometry,axisNumber,bounds,ticks,path:linePath,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest}=require('../../resources/market-atlas/charts.js');
+const{candleColor,Chart,geometry,axisNumber,bounds,ticks,path:linePath,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest}=require('../../resources/market-atlas/charts.js');
 const{rotationTrail,rotationSettings}=require('../../resources/market-atlas/maps.js');
 const{zoomRange,stockReadoutGroups,stockReadoutCell}=require('../../resources/market-atlas/chart-interaction.js');
 
@@ -169,13 +169,26 @@ test('price domain padding includes all extrema and handles gaps or flat prices'
 });
 
 
-test('extreme callouts stay horizontal and choose a side with space',()=>{
+test('extreme callouts lift into clear outer margin with L-leaders and choose an unobstructed side',()=>{
  const g={left:30,right:330,top:12,bottom:300};
- assert.equal(extremeLabel(150,280,35,g,false).side,-1);
- assert.equal(extremeLabel(310,25,35,g,true).side,-1);
+ const low=extremeLabel(150,280,35,g,false);
+ assert.equal(low.side,-1);assert.equal(low.oblique,true);assert.ok(low.ly>280);
+ const rightEdgeHigh=extremeLabel(310,32,35,g,true,[],9);
+ assert.equal(rightEdgeHigh.side,-1);assert.equal(rightEdgeHigh.oblique,true);assert.ok(rightEdgeHigh.bottom<32);
+ const tightTopHigh=extremeLabel(310,20,35,g,true,[],9);
+ assert.equal(tightTopHigh.side,-1);assert.equal(tightTopHigh.oblique,false);assert.ok(tightTopHigh.right<310-9);
  assert.equal(extremeLabel(40,280,35,g,false).side,1);
- assert.equal(extremeLabel(150,100,35,g,true,[{left:170,right:250,top:92,bottom:108}]).side,-1);
+ assert.equal(extremeLabel(150,100,35,g,true,[{left:170,right:250,top:86,bottom:108}]).side,-1);
  assert.equal(extremeLabel(150,299,35,g,false),null);
+});
+test('candleColor compares close with open first and falls back to daily return on flat open-close sessions',()=>{
+ assert.equal(candleColor(24.00,23.80,3.52),'var(--candle-fall)');
+ assert.equal(candleColor(9,10,-3),'var(--candle-rise)');
+ assert.equal(candleColor(22.99,22.99,10),'var(--candle-rise)');
+ assert.equal(candleColor(10,10,-10),'var(--candle-fall)');
+ assert.equal(candleColor(10,10,0),'var(--muted)');
+ assert.equal(candleColor(10,10,null),'var(--muted)');
+ assert.equal(candleColor(null,12,-1),'var(--muted)');
 });
 test('stock return to latest close is independent of visible window',()=>{
  assert.ok(Math.abs(returnToLatest(10.8,19.86)-83.88888888888889)<1e-9);

@@ -4,9 +4,10 @@
   const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const number=(v,d=2)=>finite(v)?v.toLocaleString('zh-CN',{maximumFractionDigits:d,minimumFractionDigits:d}):'—';
   const axisNumber=v=>finite(v)?v.toLocaleString('zh-CN',{maximumFractionDigits:12}):'—';
-  function candleColor(open,close){
-    if(!finite(open)||!finite(close)||close===open)return 'var(--muted)';
-    return close>open?'var(--candle-rise)':'var(--candle-fall)';
+  function candleColor(open,close,daily){
+    if(!finite(open)||!finite(close))return 'var(--muted)';
+    const diff=Math.abs(close-open)<1e-6?(finite(daily)?daily:0):close-open;
+    return diff>0?'var(--candle-rise)':diff<0?'var(--candle-fall)':'var(--muted)';
   }
   let axisContext;
   function measureAxis(labels){
@@ -49,21 +50,30 @@
     }
     return {high,low};
   }
-  // Horizontal labels point to the actual extremum; choose the least obstructed side.
-  function extremeLabel(x,y,width,g,isHigh,obstacles=[]){
-    const half=6,margin=3;
+  // Oblique L-leader labels point to the exact extremum from the clear outer margin,
+  // falling back to the candle's outer side edge only when zoomed tight against plot bounds.
+  function extremeLabel(x,y,width,g,isHigh,obstacles=[],barHalf=0){
+    const half=6,margin=3,dir=isHigh?-1:1;
     if(y<g.top+half||y>g.bottom-half)return null;
+    const outerY=clamp(y+dir*9,g.top+half,g.bottom-half);
+    const modes=Math.abs(outerY-y)>=7?[outerY,y]:[y];
     let best=null;
-    for(const side of (isHigh?[1,-1]:[-1,1]))for(const length of [18,26,38]){
-      const tx=x+side*(length+4),left=side===1?tx:tx-width,right=side===1?tx+width:tx;
-      if(left<g.left+margin||right>g.right-margin)continue;
-      let cost=(length-18)*.08+(side===(isHigh?1:-1)?0:.15);
-      for(const r of obstacles){
-        if(r.bottom<y-half||r.top>y+half)continue;
-        if(r.right>=left-2&&r.left<=right+2)cost+=12;
-        else if(r.right>=Math.min(x,tx)&&r.left<=Math.max(x,tx))cost+=2;
+    for(const ly of modes){
+      const oblique=ly!==y,startOffset=oblique?0:barHalf+2;
+      for(const side of (isHigh?[1,-1]:[-1,1]))for(const length of (oblique?[14,22,32]:[12,20,30])){
+        const x0=x+side*startOffset,y0=oblique?y+dir*1.5:y;
+        const elbowX=oblique?x+side*5.5:x0,tailX=x0+side*length,tx=tailX+side*3.5;
+        const left=side===1?tx:tx-width,right=side===1?tx+width:tx;
+        if(left<g.left+margin||right>g.right-margin)continue;
+        let cost=(oblique?0:2.5)+(length-(oblique?14:12))*.08+(side===(isHigh?1:-1)?0:.15);
+        const lineLeft=Math.min(x0,tx),lineRight=Math.max(x0,tx),lineTop=Math.min(y0,ly),lineBottom=Math.max(y0,ly);
+        for(const r of obstacles){
+          if(r.bottom>=ly-half&&r.top<=ly+half&&r.right>=left-2&&r.left<=right+2)cost+=12;
+          else if(r.bottom>=lineTop&&r.top<=lineBottom&&r.right>=lineLeft&&r.left<=lineRight)cost+=2;
+        }
+        const guide=oblique?`M${x0.toFixed(2)},${y0.toFixed(2)}L${elbowX.toFixed(2)},${ly.toFixed(2)}H${tailX.toFixed(2)}`:`M${tailX.toFixed(2)},${ly.toFixed(2)}H${x0.toFixed(2)}`;
+        if(!best||cost<best.cost)best={side,length,tx,ly,oblique,guide,left,right,top:ly-half,bottom:ly+half,cost};
       }
-      if(!best||cost<best.cost)best={side,length,tx,cost};
     }
     return best;
   }
@@ -366,7 +376,7 @@
       this.hasData=this.stock?this.stock.close.slice(a,b+1).some(finite):data.some(s=>s.values.slice(a,b+1).some(v=>finite(v)&&finite(this.transform(v))));
       if(!this.hasData){this.svg.innerHTML=`<text class="axis-label" x="${this.w/2}" y="${this.h/2}" text-anchor="middle">当前区间缺少有效数据</text>`;if(this.values)this.values.innerHTML='';root.AtlasInspector.render(this,{date:this.dates[this.index],rows:[]});this.svg.dataset.axisValue='';return;}
       const extent=data.map(s=>({values:s.values.slice(a,b+1).map(v=>finite(v)?this.transform(v):null)}));if(this.zeroGuide)extent.push({values:[this.transform(0)]});
-      [this.lo,this.hi]=this.yView|| (this.domain?this.domain.map(this.transform):bounds(extent,this.stock ? .05 : this.compact ? .10 : .08));
+      [this.lo,this.hi]=this.yView|| (this.domain?this.domain.map(this.transform):bounds(extent,this.kind==='candles'?.065:this.stock ? .05 : this.compact ? .10 : .08));
       const axisTicks=ticks(this.lo,this.hi,this.compact?2:Math.max(4,Math.min(6,Math.floor(this.g.height/65)))),axisLabels=axisTicks.map(v=>axisNumber(this.inverse(v)));
       this.axisLabelWidth=measureAxis(axisLabels);this.g.left=geometry(this.w,this.h,this.axisLabelWidth).left;this.g.width=Math.max(1,this.g.right-this.g.left);
       // Leave room for readable candle bodies at the first and last trading dates.
@@ -394,7 +404,7 @@
         const s=this.stock,cw=Math.max(1,Math.min(38,this.plotXWidth/Math.max(1,this.view[1]-this.view[0]+1)*.75));
         for(let i=a;i<=b;i++){
           if(!completeBar(i,cw))continue;
-          const c=s.close[i],o=s.open[i],h=s.high[i],l=s.low[i],color=candleColor(o,c);
+          const c=s.close[i],o=s.open[i],h=s.high[i],l=s.low[i],color=candleColor(o,c,finite(s.daily?.[i])?s.daily[i]:s.quoted?.[i]);
           if([c,o,h,l].every(finite)){
             const x=this.X(i),yo=this.Y(o),yc=this.Y(c),top=Math.min(yo,yc),bottom=Math.max(yo,yc);
             html+=`<path d="M${x},${this.Y(h)}V${top} M${x},${bottom}V${this.Y(l)}" stroke="${color}" stroke-width="1.1"/>`;
@@ -410,21 +420,23 @@
         const labels=[];
         for(const [point,isHigh] of [[high,true],[low,false]]){
           if(!point||(!isHigh&&high&&point.value===high.value))continue;
-          const x=this.X(point.index),y=this.Y(point.value),label=number(point.value),width=measureAxis([label])+2;
+          const k=point.index,x=this.X(k),y=this.Y(point.value),label=number(point.value),width=measureAxis([label])+2;
+          const bodyEdge=this.Y(isHigh?Math.max(s.open[k],s.close[k]):Math.min(s.open[k],s.close[k]));
+          const barHalf=Math.abs(bodyEdge-y)<4?cw/2:.8;
           const obstacles=[...labels];
           for(let i=a;i<=b;i++){
             const px=this.X(i);if(Math.abs(px-x)>width+60)continue;
-            if(i!==point.index&&finite(s.high[i])&&finite(s.low[i]))obstacles.push({left:px-cw/2,right:px+cw/2,top:this.Y(s.high[i]),bottom:this.Y(s.low[i])});
+            if(i!==k&&finite(s.high[i])&&finite(s.low[i]))obstacles.push({left:px-cw/2,right:px+cw/2,top:this.Y(s.high[i]),bottom:this.Y(s.low[i])});
             for(const line of this.series){
               if(line.id==='price'||i>=b||!finite(line.values[i])||!finite(line.values[i+1]))continue;
               const y0=this.Y(line.values[i]),y1=this.Y(line.values[i+1]);
               obstacles.push({left:px,right:this.X(i+1),top:Math.min(y0,y1),bottom:Math.max(y0,y1)});
             }
           }
-          const placement=extremeLabel(x,y,width,g,isHigh,obstacles);if(!placement)continue;
-          const {side,length,tx}=placement,tip=x+side*1.5,tail=x+side*length,wing=x+side*5;
-          html+=`<path class="candle-extreme-guide" d="M${tail},${y}H${tip} M${wing},${y-2.5}L${tip},${y}L${wing},${y+2.5}"/><text class="candle-extreme" x="${tx}" y="${y}" dominant-baseline="central" text-anchor="${side===1?'start':'end'}">${label}</text>`;
-          labels.push({left:side===1?tx:tx-width,right:side===1?tx+width:tx,top:y-6,bottom:y+6});
+          const placement=extremeLabel(x,y,width,g,isHigh,obstacles,barHalf);if(!placement)continue;
+          const {side,tx,ly,guide,left,right,top,bottom}=placement;
+          html+=`<path class="candle-extreme-guide" d="${guide}"/><text class="candle-extreme" x="${tx}" y="${ly}" dominant-baseline="central" text-anchor="${side===1?'start':'end'}">${label}</text>`;
+          labels.push({left,right,top,bottom});
         }
       }
       html+='</g></g>';
@@ -438,7 +450,7 @@
         const availableHeight=Math.max(0,bottom-top-14);
         if(max>0)for(let i=a;i<=b;i++){
           if(!finite(volume[i])||!completeBar(i,cw))continue;
-          const h=volume[i]/max*availableHeight,color=candleColor(s.open[i],s.close[i]);
+          const h=volume[i]/max*availableHeight,color=candleColor(s.open[i],s.close[i],finite(s.daily?.[i])?s.daily[i]:s.quoted?.[i]);
           html+=`<rect x="${this.X(i)-cw/2}" y="${bottom-h}" width="${cw}" height="${h}" fill="${color}" opacity=".45"/>`;
         }
         html+='</g>';
@@ -472,6 +484,6 @@
       this.values.innerHTML=this.series.map(s=>`<div><dt><i style="background:${s.color||'var(--plot-main)'}"></i>${escape(s.name)}</dt><dd>${number(s.values[i])}<small>${finite(s.values[i])?escape(this.unit):''}</small></dd>${s.removable?`<button data-remove-series="${escape(s.id)}" aria-label="移除${escape(s.name)}">×</button>`:''}</div>`).join('');
     }
   }
-  root.AtlasCharts={chartTraceOpacity,Chart,geometry,axisNumber,measureAxis,bounds,ticks,path,escape,number,finite,clamp,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
-  if(typeof module!=='undefined')module.exports={chartTraceOpacity,Chart,geometry,axisNumber,bounds,ticks,path,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
+  root.AtlasCharts={candleColor,chartTraceOpacity,Chart,geometry,axisNumber,measureAxis,bounds,ticks,path,escape,number,finite,clamp,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
+  if(typeof module!=='undefined')module.exports={candleColor,chartTraceOpacity,Chart,geometry,axisNumber,bounds,ticks,path,rankLatest,seriesStyle,traceWidth,traceOpacity,zoomDomain,nearestPolylineSegment,autoVisibleRange,chartHeight,volumeReserve,visibleExtremes,extremeLabel,returnToLatest};
 })(globalThis);
