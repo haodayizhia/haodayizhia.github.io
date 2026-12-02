@@ -213,9 +213,11 @@ const server=http.createServer((req,res)=>{
    const ticks=[...document.querySelectorAll('#structureBody .dist-axis span')].map(tick=>[tick.textContent,tick.style.left]);
    return JSON.stringify(ticks)!==JSON.stringify(previous);
   },panned);
+  assert.ok(Array.isArray(await p.evaluate(()=>AtlasWorkspace.state.distributionDomain)),'Zoomed distribution domain must persist in workspace state');
   await axis.dblclick();
   await p.waitForFunction(()=>!document.querySelector('#structureBody .structure-columns .sr-dist .structure-col-title').textContent.includes('缩放中'));
   assert.deepEqual(await scale(),original);
+  assert.equal(await p.evaluate(()=>AtlasWorkspace.state.distributionDomain),null,'Resetting distribution axis must clear saved zoom');
  }
  async function checkDistributionReadout(p,mobile){
   const rows=p.locator('#structureBody .structure-rows'),readout=p.locator('#structureBody .structure-selection');

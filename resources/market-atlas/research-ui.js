@@ -36,6 +36,12 @@
     const left=Math.max(full[0],Math.min(full[1]-width,pivot-width*to));
     return [left,left+width];
   }
+  function validDistributionDomain(saved,full){
+    if(!Array.isArray(saved)||saved.length!==2||!saved.every(finite))return [...full];
+    if(saved[0]<full[0]-1e-6||saved[1]>full[1]+1e-6)return [...full];
+    const a=Math.max(full[0],saved[0]),b=Math.min(full[1],saved[1]);
+    return b-a>=Math.min(1,full[1]-full[0])?[a,b]:[...full];
+  }
   function distributionRank(group,pool,sort){
     if(sort==='wins')return group.wins.at(-1);
     if(sort==='excess')return diff(group.sector.at(-1),pool);
@@ -196,8 +202,9 @@
     host.innerHTML=`<div class="structure-toolbar"><label>范围 <select data-scope>${option('industry','行业结构',s.structureScope)}${option('stocks','全池个股',s.structureScope)}</select></label><span data-scope-controls></span></div><div id="marketParticipation"></div><div id="structureBody"></div>`;
     graph('marketParticipation',{dates:summary.dates,series:[{id:'up',name:'当日上涨比例',values:s.market.pool.up,color:'var(--plot-blue)'}],unit:'%',domain:[0,100],label:'股票池上涨比例',compact:true,pinObservation:true});
     const controls=host.querySelector('[data-scope-controls]'),body=host.querySelector('#structureBody');
-    const fullDomain=extent(points.map(p=>p.value).concat(summary.groups.map(g=>g.sector.at(-1)),pool));let domain=[...fullDomain];
-    const zoomed=()=>domain[0]!==fullDomain[0]||domain[1]!==fullDomain[1];
+    const fullDomain=extent(points.map(p=>p.value).concat(summary.groups.map(g=>g.sector.at(-1)),pool));
+    let domain=validDistributionDomain(s.distributionDomain,fullDomain);
+    const zoomed=()=>Math.abs(domain[0]-fullDomain[0])>1e-9||Math.abs(domain[1]-fullDomain[1])>1e-9;
     const groupByName=new Map(summary.groups.map(g=>[g.name,g]));
     const colorTokens={muted:'--muted',teal:'--plot-teal',blue:'--plot-blue',range:'--plot-range',slate:'--plot-slate',main:'--plot-main',gold:'--plot-gold'};
     const pointById=new Map(points.map(p=>[String(p.i),p]));
@@ -306,6 +313,8 @@
     const gestures=bindDistributionGestures(body,{getView:()=>domain,full:fullDomain,setView:next=>{
       if(next[0]===domain[0]&&next[1]===domain[1])return;
       domain=next;
+      s.distributionDomain=zoomed()?[...domain]:null;
+      persist();
       if(setHoveredPoint(null))renderStructureReadout();
       requestPaint();
     },pointAt:(target,p,type)=>locate(target,p,type)?.i,onPoint:id=>selectPoint(pointById.get(String(id)),true)});
@@ -617,5 +626,5 @@
     host.querySelector('[data-pair-results]').innerHTML=`<p>日收益相关 <b>${num(raw.value,3)}</b>（${raw.n} 对）　减去股票池后 <b>${num(net.value,3)}</b>（${net.n} 对）</p><svg class="lag-plot" viewBox="0 0 550 120" aria-label="相对日收益滞后相关，从负5到正5个交易日"><path class="dist-zero" d="M10,52H540"/>${bars.map((p,i)=>`<g><title>${i-5}日：${num(p.value,3)}，${p.n} 对</title>${finite(p.value)?`<rect x="${18+i*48}" y="${52-Math.max(0,p.value)*42}" width="21" height="${Math.max(1,Math.abs(p.value)*42)}" fill="var(--plot-blue)"/>`:''}<text x="${28+i*48}" y="112" text-anchor="middle">${i-5}</text></g>`).join('')}</svg><p class="structure-legend">共同有效交易日 · 滞后为正表示 A 先于 B。图示样本相关；没有做显著性或预测检验。</p>`;
     for(const [key,field] of [['a','pairA'],['b','pairB']])host.querySelector('[data-'+key+']').onchange=e=>{s[field]=e.target.value;persist();linkage(host,market,s,persist);};
   }
-  root.AtlasResearch={market,industry,linkage,distributionX,distributionTicks,distributionView,distributionRank,bindDistributionGestures,distributionHit,paintDistribution,syncDistributionSelection,scatterRange,scatterLabels,scatterReferenceLayout};
+  root.AtlasResearch={market,industry,linkage,distributionX,distributionTicks,distributionView,validDistributionDomain,distributionRank,bindDistributionGestures,distributionHit,paintDistribution,syncDistributionSelection,scatterRange,scatterLabels,scatterReferenceLayout};
 })(globalThis);

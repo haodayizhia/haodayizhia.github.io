@@ -248,12 +248,19 @@ test('two nearby taps reset without committing either single tap',()=>{
 
 test('distribution gestures use a common bounded horizontal viewport',()=>{
  require('../../resources/market-atlas/research-ui.js');
- const {distributionView,distributionRank}=globalThis.AtlasResearch,full=[-60,120];
+ const {distributionView,validDistributionDomain,distributionRank}=globalThis.AtlasResearch,full=[-60,120];
  assert.deepEqual(distributionView(full,full,2,.5),[-15,75]);
  assert.ok(distributionView([-15,75],full,1,.5,.7).every((v,i)=>Math.abs(v-[-33,57][i])<1e-9));
  assert.deepEqual(distributionView([-15,75],full,1,.5,2),[-60,30]);
  assert.deepEqual(distributionView([-15,75],full,0),full);
  assert.deepEqual(distributionView([-15,75],full,.1),full);
+ assert.deepEqual(validDistributionDomain([-15,75],full),[-15,75]);
+ assert.deepEqual(validDistributionDomain([-60-1e-9,30],full),[-60,30]);
+ assert.deepEqual(validDistributionDomain(null,full),full);
+ assert.deepEqual(validDistributionDomain([40,10],full),full);
+ assert.deepEqual(validDistributionDomain([-80,10],full),full);
+ const ui=fs.readFileSync(path.join(__dirname,'../../resources/market-atlas/ui.js'),'utf8');
+ assert.ok(ui.includes("'distributionDomain'")&&ui.includes('S.distributionDomain=null'),'Distribution zoom must persist across stock drill and reset with period/date');
  const g={wins:[12],sector:[20],excess5:[3],up:[5],count:[8]};
  assert.equal(distributionRank(g,4,'wins'),12);
  assert.equal(distributionRank(g,4,'excess'),16);

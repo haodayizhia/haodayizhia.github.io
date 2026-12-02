@@ -3,7 +3,7 @@
   const {Chart,escape:esc,number:num,finite,rankLatest,seriesStyle}=AtlasCharts,$=id=>document.getElementById(id);
   const S={meta:null,market:null,view:'market',display:'structure',metric:'path',heatMetric:'relative',marketHeatSort:'20',industryHeatSort:'20',window:1,mode:'dynamic',scale:'linear',cursor:0,industry:'',code:'',selected:new Set(),stocks:new Set(),charts:[],history:null,stock:null,industryDisplay:'structure',industryMetric:'path',stockSelections:new Map(),seq:0,renderSeq:0,ranges:new Map(),yRanges:new Map(),industryStyles:new Map(),stockStyles:new Map(),busy:false,files:[],kind:'merged',dataMode:'preview',timer:null,rotationWindow:5,rotationDate:'',rotationMarket:null,
     researchEnd:'',lockedDate:'',structureSort:'excess',structureScope:'industry',structureMobile:'dist',weakOnly:false,
-    pointBrush:null,structurePoint:'',showBreadth:false,pairA:'',pairB:'',compareTouched:false};
+    pointBrush:null,distributionDomain:null,structurePoint:'',showBreadth:false,pairA:'',pairB:'',compareTouched:false};
   const palette=['var(--plot-blue)','var(--plot-gold)','var(--plot-teal)','var(--plot-purple)','var(--plot-red)','var(--plot-slate)'];
   const titles={path:'累计收益',momentum:'窗口收益',relative:'相对强弱',breadth:'MA20广度',drawdown:'峰值回撤',vol:'年化波动',dispersion:'个股分化'};
   const metric=()=>S.view==='industry'?(S.industryDisplay==='heat'?'relative':S.industryMetric):S.view==='market'&&S.display==='rotation'?'relative':S.view==='market'&&S.display==='heat'?S.heatMetric:S.metric;
@@ -15,7 +15,7 @@
   const query=()=>({start:S.market.dates[0],end:S.market.dates.at(-1),window:S.window,mode:S.mode});
   const rangeKey=()=>S.view==='industry'?'industry-'+S.industry+'-'+S.industryDisplay:S.view==='stock'?'stock-'+S.code:'market-'+S.display;
   let navigationReady=false,navigationEpoch=0,historyTimer,activeRestore=null;const parentContexts=new Map();
-  const navigationFields=['view','display','metric','industryDisplay','industryMetric','industry','code','window','mode','scale','rotationWindow','rotationDate','heatMetric','marketHeatSort','industryHeatSort','researchEnd','lockedDate','structureSort','structureScope','structureMobile','weakOnly','pointBrush','structurePoint','showBreadth','pairA','pairB','compareTouched'];
+  const navigationFields=['view','display','metric','industryDisplay','industryMetric','industry','code','window','mode','scale','rotationWindow','rotationDate','heatMetric','marketHeatSort','industryHeatSort','researchEnd','lockedDate','structureSort','structureScope','structureMobile','distributionDomain','weakOnly','pointBrush','structurePoint','showBreadth','pairA','pairB','compareTouched'];
   function routeURL(view,id=''){return location.pathname+location.search+(view==='market'?'':'#'+view+(id?'/'+encodeURIComponent(id):''));}
   function parseRoute(){try{const [view,id='']=location.hash.slice(1).split('/');return{view:['industry','stock'].includes(view)?view:'market',id:decodeURIComponent(id)};}catch{return{view:'market',id:''};}}
   function applyRoute(view,id){
@@ -87,8 +87,9 @@
     const epoch=++navigationEpoch,sameSource=value.dataset===S.datasetKey;stop();++S.seq;S.marketPromise=null;
     const rolling=!value.lockedDate&&!sameSource&&['63','252','all'].includes(value.period),allDates=S.meta.dates,dates=rolling?allDates.slice(value.period==='all'?0:Math.max(0,allDates.length-Number(value.period))):allDates.filter(d=>d>=value.start&&d<=value.end),start=dates[0]||allDates[Math.max(0,allDates.length-63)],end=dates.at(-1)||allDates.at(-1);
     const needsData=S.market.dates[0]!==start||S.market.dates.at(-1)!==end||S.window!==value.window||S.mode!==value.mode;
-    const shared=['researchEnd','lockedDate','structurePoint','pointBrush','showBreadth'],own=value.view==='market'?['display','metric','heatMetric','marketHeatSort','rotationWindow','rotationDate','structureSort','structureScope','structureMobile','weakOnly','pairA','pairB','compareTouched']:value.view==='industry'?['industry','industryDisplay','industryMetric','industryHeatSort']:['code'],restoreKeys=hydrate?navigationFields:['view','window','mode','scale',...shared,...own];
+    const shared=['researchEnd','lockedDate','structurePoint','pointBrush','showBreadth'],own=value.view==='market'?['display','metric','heatMetric','marketHeatSort','rotationWindow','rotationDate','structureSort','structureScope','structureMobile','distributionDomain','weakOnly','pairA','pairB','compareTouched']:value.view==='industry'?['industry','industryDisplay','industryMetric','industryHeatSort']:['code'],restoreKeys=hydrate?navigationFields:['view','window','mode','scale',...shared,...own];
     for(const key of restoreKeys)if(value[key]!==undefined)S[key]=value[key];
+    if(restoreKeys.includes('distributionDomain')&&value.distributionDomain===undefined)S.distributionDomain=null;
     S.lockedDate=value.lockedDate&&dates.includes(value.lockedDate)?value.lockedDate:'';
     S.researchEnd=rolling?end:allDates.filter(d=>d<=(value.researchEnd||end)).at(-1)||end;
     if(needsData)await loadMarket(start,end,false);if(epoch!==navigationEpoch)return;
@@ -194,7 +195,7 @@
   async function initialize(){
     const desired=navigationReady?{view:S.view,id:S.view==='industry'?S.industry:S.view==='stock'?S.code:''}:parseRoute(),saved=!navigationReady&&savedNavigation(history.state);
     const ticket=++S.seq,meta=await AtlasData.request('/api/meta');if(ticket!==S.seq)return;
-    S.meta=meta;S.comparisonSeed='';S.datasetKey=meta.revision||meta.source_kind+':'+Date.now()+':'+S.seq;parentContexts.clear();S.historyKey=null;S.pendingHistoryKey=null;S.pendingHistory=null;S.industryStyles=new Map([...meta.industries].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')).map((s,i)=>[s.name,seriesStyle(i)]));S.stockStyles=new Map([...meta.stocks].sort((a,b)=>a.code.localeCompare(b.code)).map((s,i)=>[s.code,seriesStyle(i)]));S.selected=new Set();S.compareTouched=false;S.lockedDate='';S.researchEnd=meta.dates.at(-1);S.structureCache=null;S.structurePoint='';S.pointBrush=null;S.rotationDate='';S.stockSelections.clear();S.stocks.clear();S.industry='';S.code='';S.ranges.clear();S.yRanges.clear();updateMeta();
+    S.meta=meta;S.comparisonSeed='';S.datasetKey=meta.revision||meta.source_kind+':'+Date.now()+':'+S.seq;parentContexts.clear();S.historyKey=null;S.pendingHistoryKey=null;S.pendingHistory=null;S.industryStyles=new Map([...meta.industries].sort((a,b)=>a.name.localeCompare(b.name,'zh-CN')).map((s,i)=>[s.name,seriesStyle(i)]));S.stockStyles=new Map([...meta.stocks].sort((a,b)=>a.code.localeCompare(b.code)).map((s,i)=>[s.code,seriesStyle(i)]));S.selected=new Set();S.compareTouched=false;S.lockedDate='';S.researchEnd=meta.dates.at(-1);S.structureCache=null;S.structurePoint='';S.pointBrush=null;S.distributionDomain=null;S.rotationDate='';S.stockSelections.clear();S.stocks.clear();S.industry='';S.code='';S.ranges.clear();S.yRanges.clear();updateMeta();
     if(!defaultStructure()){S.display='lines';S.industryDisplay='lines';}
     const routeError=applyRoute(desired.view,desired.id);$('atlasPeriod').value='63';const dates=meta.dates;await loadMarket(dates[Math.max(0,dates.length-63)],dates.at(-1),!saved);navigationReady=true;if(saved)await restoreNavigation(saved,true);else recordNavigation();if(routeError)notice(routeError,true);
   }
@@ -216,14 +217,14 @@
   }
   function defaultStructure(){return S.meta?.source_kind!=='public'||S.meta?.structure?.version===1;}
   function researchPeriod(start,end) {
-    S.lockedDate='';S.researchEnd=end;S.pointBrush=null;
+    S.lockedDate='';S.researchEnd=end;S.pointBrush=null;S.distributionDomain=null;
     return loadMarket(start,end);
   }
   async function lockObservation(date,latest=false) {
     if(!S.market)return;
     const start=S.market.dates[0],end=S.researchEnd||S.market.dates.at(-1);
     if(!S.meta.dates.includes(date)||date<start||date>end){notice('请选择研究区间内的交易日。',true);updateControls();return;}
-    S.lockedDate=latest?'':date;S.rotationDate=date;S.pointBrush=null;
+    S.lockedDate=latest?'':date;S.rotationDate=date;S.pointBrush=null;S.distributionDomain=null;
     if(S.market.dates.at(-1)!==date)await loadMarket(start,date);
     else await renderView();
     recordNavigation();
