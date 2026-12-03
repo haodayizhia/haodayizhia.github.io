@@ -241,7 +241,8 @@
       on('pointerleave',e=>{clearHover();if(e.pointerType!=='touch'&&!this.mouse){handlers.dismiss?.(true);inspector.hide();}});
       const owner=handlers.owner;
       if(owner){
-        const outside=e=>{if(!owner.host.contains(e.target)&&!owner.readout?.contains(e.target)){this.clearTap();clearHover();this.wheelBatch.flush();handlers.dismiss?.(false);}};
+        const interactiveTarget=target=>!target||owner.surface?.contains(target)||owner.readout?.contains(target)||(owner.host.contains(target)&&!!target.closest?.('button,a,input,select,label,.atlas-time-nav,.heat-head,.heat-names,.rotation-controls'));
+        const outside=e=>{if(!interactiveTarget(e.target)){this.clearTap();clearHover();this.wheelBatch.flush();handlers.dismiss?.(false);}};
         document.addEventListener('pointerdown',outside,{signal});
         document.addEventListener('touchstart',outside,{passive:true,signal});
         // Leaving the chart is not an explicit unpin action. Only the transient crosshair clears.

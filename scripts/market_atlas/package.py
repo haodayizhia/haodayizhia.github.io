@@ -4,13 +4,31 @@ import gzip
 import hashlib
 import json
 import os
+import secrets
 import shutil
-import tempfile
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'data-source/market-atlas'
 TARGET = ROOT / 'resources/market-atlas/data'
+
+
+def make_staging_dir(parent, prefix):
+    """Create a sibling staging directory that inherits normal parent permissions.
+
+    Avoid tempfile.mkdtemp() here: Python 3.12+ applies a restrictive 0700 ACL
+    without inheritance on Windows, which persists after os.replace() and can
+    make later Git checkouts unreadable across elevated/non-elevated shells.
+    """
+    parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(100):
+        candidate = parent / f'{prefix}{secrets.token_hex(6)}'
+        try:
+            candidate.mkdir()
+            return candidate
+        except FileExistsError:
+            continue
+    raise RuntimeError(f'Could not create staging directory under {parent}')
 
 
 def replace_directory(staged, target):
@@ -42,8 +60,7 @@ def package(source=SOURCE, target=TARGET):
     # copy in the published site, while the source retains monthly files for Git deltas.
     industry_storage = (meta['fields'] == ['close', 'amount', 'turnover', 'ma20', 'quoted', 'open', 'high', 'low', 'volume']
                         and bool(meta.get('quality')) and all('industry' in stock for stock in meta['stocks']))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix='.atlas-package-', dir=target.parent))
+    staging = make_staging_dir(target.parent, '.atlas-package-')
     try:
         chunks = []
         position = 0

@@ -302,25 +302,20 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 /* Keep the unpin control in normal flow and reserve its space even when inactive. */
 .mini-chart-head:has(.mini-chart-unpin){gap:8px;align-items:center}.mini-chart-head:has(.mini-chart-unpin) .chart-values{margin-left:auto}.atlas-app .mini-chart-unpin{flex:0 0 26px;min-height:26px;width:26px;padding:0;color:var(--muted);border:1px solid var(--line);border-radius:4px;visibility:hidden}.atlas-app .mini-chart-unpin:not(:disabled){visibility:visible}
 
-/* Make observation dates easier to spot across all charts without cluttering plots. */
-.readout-date-group{display:inline-flex;align-items:center;gap:4px;margin-right:auto;min-width:0}
+/* Make observation dates easier to spot with clean typography (no boxes) and locked height so they never jump. */
+.readout-head{min-height:34px}
+.readout-date-group{display:inline-flex;align-items:center;gap:4px;margin-right:auto;min-width:0;min-height:34px}
 .readout-head time,.mini-chart-head .mini-chart-date,.point-toolbar .point-date{
-  display:inline-flex;align-items:center;flex:none;margin-right:0;min-width:0;white-space:nowrap;
-  padding:2px 8px;border-radius:4px;line-height:1.35;letter-spacing:.01em;
-  font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);
-  background:color-mix(in srgb,var(--plot-blue) 9%,var(--bg));
-  border:1px solid color-mix(in srgb,var(--plot-blue) 26%,var(--line));
+  flex:none;margin-right:0;min-width:0;white-space:nowrap;
+  line-height:1.4;letter-spacing:.01em;
+  font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);
 }
-.chart-readout[data-pinned="true"] .readout-head time{
-  color:var(--plot-blue);
-  background:color-mix(in srgb,var(--plot-blue) 13%,var(--bg));
-  border-color:color-mix(in srgb,var(--plot-blue) 48%,var(--line));
-}
-.mini-chart-head .mini-chart-date,.point-toolbar .point-date{padding:1px 7px;font-size:11.5px;color:var(--ink)}
+.chart-readout[data-pinned="true"] .readout-head time{color:var(--plot-blue)}
+.mini-chart-head .mini-chart-date,.point-toolbar .point-date{font-size:12px;color:var(--ink)}
 
 /* Heatmap cell readout: idle shows date + hint; active shows only the hovered/pinned cell. */
 .chart-readout[data-mode="cell"]{
-  display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;
+  display:grid;grid-template-columns:minmax(146px,auto) minmax(0,1fr) auto auto;
   align-items:center;column-gap:14px;min-height:48px;padding:6px 0;
 }
 .chart-readout[data-mode="cell"] .readout-head{display:contents}
@@ -349,10 +344,9 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
   .readout-hint-cell .hint-touch{display:inline}
 }
 @media(max-width:760px){
-  .readout-head time,.mini-chart-head .mini-chart-date,.point-toolbar .point-date{
-    padding:1px 6px;font-size:11px;
-  }
-  .mini-chart-head .mini-chart-date{display:flex;width:fit-content;margin:3px 0 0}
+  .readout-head,.readout-date-group{min-height:32px}
+  .readout-head time,.point-toolbar .point-date{font-size:12px}
+  .mini-chart-head .mini-chart-date{display:block;margin:2px 0 0;font-size:11px}
   .chart-readout[data-mode="cell"]{
     grid-template-columns:minmax(0,1fr) auto;
     grid-template-rows:32px minmax(36px,auto) auto;

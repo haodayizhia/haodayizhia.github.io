@@ -4,10 +4,9 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import shutil
-import tempfile
 import numpy as np
 from model import MarketData, ARRAY_FIELDS, clean
-from package import ROOT, SOURCE, replace_directory
+from package import ROOT, SOURCE, make_staging_dir, replace_directory
 
 
 def export(source, *, allow_older=False, price_basis="source"):
@@ -45,8 +44,7 @@ def export(source, *, allow_older=False, price_basis="source"):
     quality.pop('load_seconds', None)
     meta = clean(dict(format=1, fields=ARRAY_FIELDS, dates=model.dates, stocks=model.stocks, quality=quality,
                       source='网站公开行情', source_kind='public', price_basis=price_basis))
-    SOURCE.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix='.atlas-export-', dir=SOURCE.parent))
+    staging = make_staging_dir(SOURCE.parent, '.atlas-export-')
     try:
         chunks = []
         months = dict.fromkeys(d[:7] for d in model.dates)
