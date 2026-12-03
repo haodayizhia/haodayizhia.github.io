@@ -55,49 +55,145 @@
     if(sort==='breadth'){const count=group.count.at(-1);return count?group.up.at(-1)/count:null;}
     return 0;
   }
-  // Pointer capture is on the stable container, never on a point that is
-  // replaced while scaling. Native vertical touch scrolling remains available.
-  function bindDistributionGestures(body,{getView,full,setView,onPoint,pointAt}){
-    const active=new Map();let gesture=null,pending=null,tapTimer=null;
+  // Pointer capture is on the stable container for mouse/pen, while touch uses
+  // non-passive TouchEvents to lock horizontal pan at 3px without vertical scroll
+  // interference or mid-swipe pointercancel, plus natural flick inertia.
+  function bindDistributionGestures(body,{getView,getWidth,full,setView,onPoint,pointAt,onSettle,raf=root.requestAnimationFrame||(fn=>setTimeout(()=>fn(performance.now()),16)),caf=root.cancelAnimationFrame||clearTimeout,now=()=>performance.now()}){
+    const active=new Map(),hasTouchEvents=typeof body.addEventListener==='function',touchAbort=new AbortController();
+    let gesture=null,touchState=null,pending=null,tapTimer=null,inertiaFrame=0;
     const clearTap=()=>{clearTimeout(tapTimer);pending=null;};
+    const stopInertia=()=>{if(!inertiaFrame)return false;caf(inertiaFrame);inertiaFrame=0;return true;};
     const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
     const fraction=(x,r)=>clamp((x-r.left)/Math.max(1,r.width),0,1);
     const coord=e=>({x:e.clientX,y:e.clientY});
-    const cell=e=>e.target.closest('.dist-plot,.dist-axis');
+    const canPan=()=>{const v=getView();return v[1]-v[0]<full[1]-full[0]-1e-9;};
+    function targetCell(target,x){
+      const direct=target?.closest?.('.dist-plot,.dist-axis,.structure-rows .sr-dist');
+      if(direct)return direct;
+      const row=target?.closest?.('.structure-row'),sr=row?.querySelector?.('.sr-dist');
+      if(!sr)return null;
+      const r=sr.getBoundingClientRect();
+      return r.width>0&&x>=r.left&&x<=(r.right??r.left+r.width)?sr:null;
+    }
+    const resolveId=(target,p,type)=>pointAt?pointAt(target,p,type):target?.closest?.('[data-point-id]')?.dataset.pointId;
     const transform=(view,factor,from,to)=>setView(distributionView(view,full,factor,from,to));
-    const reset=()=>{clearTap();setView([...full]);};
+    const reset=()=>{stopInertia();clearTap();setView([...full]);};
+    function startInertia(samples){
+      if(!samples||samples.length<2||!canPan())return false;
+      const last=samples.at(-1);if(now()-last.t>65)return false;
+      let first=samples[0];for(let i=samples.length-2;i>=0;i--)if(last.t-samples[i].t<=90)first=samples[i];
+      const dt=last.t-first.t;if(dt<8)return false;
+      let velocity=clamp((last.x-first.x)/dt,-4.5,4.5);if(Math.abs(velocity)<=.14)return false;
+      let prev=last.t;
+      const step=ts=>{
+        const elapsed=Math.min(48,Math.max(1,ts-prev));prev=ts;
+        const decay=Math.pow(.92,elapsed/16.667),movePx=velocity*elapsed*(1+decay)*.5;
+        velocity*=decay;
+        const w=Math.max(1,(getWidth&&getWidth())||1),before=getView(),next=distributionPan(before,full,movePx/w);
+        if(next[0]!==before[0]||next[1]!==before[1])setView(next);
+        if(Math.abs(velocity)<.02||Math.abs(next[0]-before[0])<1e-7||body.isConnected===false){inertiaFrame=0;onSettle?.();return;}
+        inertiaFrame=raf(step);
+      };
+      inertiaFrame=raf(step);return true;
+    }
     function queueTap(p,type,id){
       const previous=pending,radius=type==='touch'?24:8,delay=type==='touch'?280:450;
       if(previous&&previous.type===type&&previous.id===id&&Math.hypot(p.x-previous.x,p.y-previous.y)<radius){reset();return;}
       if(previous)clearTap();
-      if(id!=null&&body.isConnected)onPoint(id);
+      if(id!=null&&body.isConnected!==false)onPoint(id);
       pending={...p,type,id};tapTimer=setTimeout(clearTap,delay);
     }
     function pinch(){
       const [a,b]=active.values();return {x:(a.x+b.x)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
     }
     function beginPinch(){
-      clearTap();const p=pinch();
+      stopInertia();clearTap();const p=pinch();
       gesture={...gesture,mode:'pinch',view:[...getView()],anchor:fraction(p.x,gesture.rect),distance:p.d,moved:true};
     }
+    if(hasTouchEvents){
+      const signal=touchAbort.signal,pinchPair=touches=>{const [a,b]=touches;return {x:(a.clientX+b.clientX)/2,d:Math.max(1,Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};};
+      body.addEventListener('touchstart',e=>{
+        if(e.touches.length===2){
+          const [a,b]=e.touches,target=touchState?.target||targetCell(e.target,a.clientX)||targetCell(typeof document!=='undefined'?document.elementFromPoint?.(b.clientX,b.clientY):null,b.clientX);
+          if(!target)return;
+          stopInertia();clearTap();body.classList.remove('dist-dragging');
+          if(e.cancelable)e.preventDefault();
+          const rect=target.getBoundingClientRect(),center=pinchPair(e.touches);
+          touchState={mode:'pinch',target,rect,view:[...getView()],anchor:fraction(center.x,rect),distance:center.d,moved:true};
+          return;
+        }
+        if(e.touches.length!==1)return;
+        const t=e.touches[0],p=coord(t),target=targetCell(e.target,p.x);
+        if(!target){touchState=null;return;}
+        const wasGliding=stopInertia();if(wasGliding)clearTap();
+        touchState={mode:'single',target,start:p,last:p,width:(getWidth&&getWidth())||0,lock:'',moved:wasGliding,samples:[]};
+      },{passive:false,signal});
+      body.addEventListener('touchmove',e=>{
+        if(!touchState)return;
+        if(touchState.mode==='pinch'&&e.touches.length===2){
+          if(e.cancelable)e.preventDefault();
+          const center=pinchPair(e.touches);
+          transform(touchState.view,center.d/touchState.distance,touchState.anchor,fraction(center.x,touchState.rect));
+          return;
+        }
+        if(touchState.mode!=='single'||e.touches.length!==1)return;
+        const p=coord(e.touches[0]),dx=p.x-touchState.start.x,dy=p.y-touchState.start.y,t=now();
+        if(!touchState.lock){
+          if(Math.hypot(dx,dy)<3)return;
+          if(canPan()&&Math.abs(dx)>Math.abs(dy)*.75){
+            touchState.lock='x';touchState.moved=true;clearTap();
+            body.classList.add('dist-dragging');
+            touchState.last={x:touchState.start.x+Math.sign(dx)*Math.min(Math.abs(dx),3),y:p.y};
+            touchState.samples=[{x:touchState.last.x,t}];
+          }else{
+            touchState.lock='y';touchState.moved=true;clearTap();return;
+          }
+        }
+        if(touchState.lock!=='x')return;
+        if(e.cancelable)e.preventDefault();
+        const w=Math.max(1,(getWidth&&getWidth())||touchState.width||(touchState.width=touchState.target.getBoundingClientRect().width));
+        const delta=(p.x-touchState.last.x)/w;
+        touchState.last=p;
+        touchState.samples.push({x:p.x,t});
+        while(touchState.samples.length>6&&t-touchState.samples[0].t>90)touchState.samples.shift();
+        if(delta)setView(distributionPan(getView(),full,delta));
+      },{passive:false,signal});
+      body.addEventListener('touchend',e=>{
+        if(!touchState)return;
+        if(touchState.mode==='pinch'){
+          if(e.touches.length){touchState={mode:'ended',moved:true};return;}
+          touchState=null;onSettle?.();return;
+        }
+        if(e.touches.length)return;
+        const finished=touchState;touchState=null;body.classList.remove('dist-dragging');
+        if(finished.mode==='single'){
+          if(!finished.moved)queueTap(finished.last,'touch',resolveId(finished.target,finished.last,'touch'));
+          else if(finished.lock!=='x'||!startInertia(finished.samples))onSettle?.();
+        }
+      },{signal});
+      body.addEventListener('touchcancel',()=>{stopInertia();clearTap();touchState=null;body.classList.remove('dist-dragging');onSettle?.();},{signal});
+    }
     body.onpointerdown=e=>{
-      const target=cell(e);if(!target||e.button!==0||active.size>=2)return;
-      target.closest('.dist-axis')?.classList.add('pointer-focused');
+      if(hasTouchEvents&&e.pointerType==='touch')return;
+      const p=coord(e),target=targetCell(e.target,p.x);if(!target||e.button!==0||active.size>=2)return;
+      target.closest?.('.dist-axis')?.classList.add('pointer-focused');
       if(active.size&&e.pointerType!=='touch')return;
-      const p=coord(e);active.set(e.pointerId,p);
+      stopInertia();
+      active.set(e.pointerId,p);
       body.setPointerCapture(e.pointerId);
       if(active.size===2){beginPinch();return;}
       const rect=target.getBoundingClientRect();
-      gesture={mode:'single',type:e.pointerType,rect,view:[...getView()],start:p,last:p,anchor:fraction(p.x,rect),moved:false,panning:false,id:pointAt?pointAt(target,p,e.pointerType):e.target.closest('[data-point-id]')?.dataset.pointId};
+      gesture={mode:'single',type:e.pointerType,target,rect,view:[...getView()],start:p,last:p,anchor:fraction(p.x,rect),moved:false,panning:false};
     };
     body.onpointermove=e=>{
+      if(hasTouchEvents&&e.pointerType==='touch')return;
       if(!active.has(e.pointerId)||!gesture)return;
       const p=coord(e);active.set(e.pointerId,p);
       if(gesture.mode==='pinch'&&active.size===2){
-        const now=pinch();transform(gesture.view,now.d/gesture.distance,gesture.anchor,fraction(now.x,gesture.rect));return;
+        const center=pinch();transform(gesture.view,center.d/gesture.distance,gesture.anchor,fraction(center.x,gesture.rect));return;
       }
       if(gesture.mode!=='single')return;
-      const dx=p.x-gesture.start.x,dy=p.y-gesture.start.y,threshold=gesture.type==='touch'?6:2.5;
+      const dx=p.x-gesture.start.x,dy=p.y-gesture.start.y,threshold=gesture.type==='touch'?4:2.5;
       if(!gesture.moved&&Math.hypot(dx,dy)>threshold){gesture.moved=true;clearTap();}
       if(!gesture.moved)return;
       if(!gesture.panning){
@@ -105,21 +201,23 @@
         gesture.panning=true;
         gesture.last={x:gesture.start.x+Math.sign(dx)*Math.min(Math.abs(dx),threshold),y:gesture.start.y};
       }
-      const delta=(p.x-gesture.last.x)/Math.max(1,gesture.rect.width);
+      const delta=(p.x-gesture.last.x)/Math.max(1,(getWidth&&getWidth())||gesture.rect.width);
       gesture.last=p;
       const current=getView();
       if(current[1]-current[0]<full[1]-full[0]-1e-9)body.classList.add('dist-dragging');
       setView(distributionPan(current,full,delta));
     };
     const end=(e,cancel=false)=>{
+      if(hasTouchEvents&&e.pointerType==='touch')return;
       if(!active.has(e.pointerId))return;
       active.delete(e.pointerId);
       if(body.hasPointerCapture(e.pointerId))body.releasePointerCapture(e.pointerId);
       if(!gesture)return;
       if(cancel){clearTap();gesture.moved=true;}
       if(active.size){gesture.mode='ended';return;}
-      if(!cancel&&gesture.mode==='single'&&!gesture.moved)queueTap(coord(e),gesture.type,gesture.id);
-      gesture=null;body.classList.remove('dist-dragging');
+      const finished=gesture;gesture=null;body.classList.remove('dist-dragging');
+      if(!cancel&&finished.mode==='single'&&!finished.moved){const p=coord(e);queueTap(p,finished.type,resolveId(finished.target,p,finished.type));}
+      else if(finished.panning)onSettle?.();
     };
     body.onpointerup=e=>end(e);
     body.onpointercancel=e=>end(e,true);
@@ -129,24 +227,25 @@
     const wheel=e=>{
       const target=e.currentTarget;
       if(!e.ctrlKey||!e.deltaY)return;
-      e.preventDefault();clearTap();
+      e.preventDefault();stopInertia();clearTap();
       const rect=target.getBoundingClientRect(),delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?Math.max(1,rect.width):1);
       const anchor=fraction(e.clientX,rect);
       transform(getView(),Math.exp(clamp(-delta*.002,-2,2)),anchor,anchor);
     };
     const attachWheel=target=>target.addEventListener('wheel',wheel,{passive:false});
-    body.ondblclick=e=>{if(cell(e)){e.preventDefault();reset();}};
+    body.ondblclick=e=>{if(targetCell(e.target,e.clientX)){e.preventDefault();reset();}};
     body.onkeydown=e=>{
       const axis=e.target.closest('.dist-axis');if(!axis)return;
       axis.classList.remove('pointer-focused');
       const key=e.key;if(!['+','=','-','0','ArrowLeft','ArrowRight'].includes(key))return;
-      e.preventDefault();clearTap();
+      e.preventDefault();stopInertia();clearTap();
       if(key==='0'){reset();return;}
       const view=getView();
       if(key==='ArrowLeft'||key==='ArrowRight')transform(view,1,.5,key==='ArrowLeft'?.7:.3);
       else transform(view,key==='-'?1/1.6:1.6,.5,.5);
     };
-    return {attachWheel,cancel(){clearTap();for(const id of active.keys()){active.delete(id);if(body.hasPointerCapture(id))body.releasePointerCapture(id);}gesture=null;body.classList.remove('dist-dragging');}};
+    function cancel(){stopInertia();clearTap();touchState=null;for(const id of active.keys()){active.delete(id);if(body.hasPointerCapture(id))body.releasePointerCapture(id);}gesture=null;body.classList.remove('dist-dragging');}
+    return {attachWheel,isGliding:()=>!!inertiaFrame,cancel,destroy(){cancel();touchAbort.abort();}};
   }
   function heatAxis(dates){
     const n=dates.length,indices=[...new Set([0,Math.round((n-1)/3),Math.round((n-1)*2/3),n-1])];
@@ -166,6 +265,11 @@
     entry.row.classList.toggle('dist-row-selected',chosen);
     placeDistributionMarker(entry.marker,chosen?selected:null,domain);
   }
+  function lowerBound(sorted,target){
+    let lo=0,hi=sorted.length;
+    while(lo<hi){const mid=(lo+hi)>>1;if(sorted[mid]<target)lo=mid+1;else hi=mid;}
+    return lo;
+  }
   function paintDistribution(ctx,width,height,points,group,market,domain,ticks,colors,sortedValues=null){
     const X=v=>distributionX(v,domain)*width/100;
     const guide=(v,color,lineWidth,alpha=1,dash=[],top=0,bottom=height)=>{
@@ -174,7 +278,10 @@
       ctx.beginPath();ctx.moveTo(X(v),top);ctx.lineTo(X(v),bottom);ctx.stroke();
     };
     ctx.clearRect(0,0,width,height);
-    for(const v of ticks)guide(v,colors.muted,1,.13);
+    if(ticks.length){
+      ctx.strokeStyle=colors.muted;ctx.lineWidth=1;ctx.globalAlpha=.13;ctx.setLineDash([]);
+      ctx.beginPath();for(const v of ticks)if(within(v,domain)){const x=X(v);ctx.moveTo(x,0);ctx.lineTo(x,height);}ctx.stroke();
+    }
     guide(0,colors.muted,1,.65,[4,3]);
     guide(market,colors.teal,1.5,1,[1.5,2.5]);
     ctx.setLineDash([]);ctx.globalAlpha=.55;ctx.fillStyle=colors.range||colors.blue;
@@ -186,11 +293,25 @@
     const ringCenters=distributionOverlapCenters(points,domain,width,2.2,5.5,sortedValues);
     if(ringCenters.length){
       ctx.strokeStyle=colors.slate;ctx.lineWidth=1;ctx.globalAlpha=.52;
-      for(const cx of ringCenters){ctx.beginPath();ctx.arc(cx,17,4.3,0,Math.PI*2);ctx.stroke();}
+      ctx.beginPath();for(const cx of ringCenters){ctx.moveTo(cx+4.3,17);ctx.arc(cx,17,4.3,0,Math.PI*2);}ctx.stroke();
     }
     ctx.fillStyle=colors.slate;ctx.globalAlpha=.8;
-    // Fill each circle separately, preserving the original opacity for overlaps.
-    for(const p of points)if(within(p.value,domain)){ctx.beginPath();ctx.arc(X(p.value),17,2.2,0,Math.PI*2);ctx.fill();}
+    // Batch disjoint circles into one fill call; flush only when circles overlap so stacked alpha stays exact.
+    if(sortedValues){
+      let open=false,prevX=-Infinity,samePixel=0;
+      for(let i=lowerBound(sortedValues,domain[0]);i<sortedValues.length;i++){
+        const v=sortedValues[i];if(v>domain[1])break;
+        const cx=X(v),gap=cx-prevX;
+        if(gap<.1){if(++samePixel>4)continue;}else samePixel=1;
+        if(open&&gap<4.45){ctx.fill();open=false;}
+        if(!open){ctx.beginPath();open=true;}
+        ctx.moveTo(cx+2.2,17);ctx.arc(cx,17,2.2,0,Math.PI*2);
+        prevX=cx;
+      }
+      if(open)ctx.fill();
+    }else{
+      for(const p of points)if(within(p.value,domain)){ctx.beginPath();ctx.arc(X(p.value),17,2.2,0,Math.PI*2);ctx.fill();}
+    }
     guide(group.median.at(-1),colors.main,2.5,1,[],11,23);
     const sector=group.sector.at(-1);
     if(within(sector,domain)){const x=X(sector),r=3*Math.SQRT2;ctx.fillStyle=colors.gold;ctx.globalAlpha=1;ctx.beginPath();ctx.moveTo(x,4-r);ctx.lineTo(x+r,4);ctx.lineTo(x,4+r);ctx.lineTo(x-r,4);ctx.closePath();ctx.fill();}
@@ -222,7 +343,7 @@
   function distributionOverlapCenters(points,domain,width,tol=2.2,clearance=5.5,sortedValues=null){
     if(!width)return [];
     const xs=[];
-    if(sortedValues){for(const v of sortedValues)if(v>=domain[0]&&v<=domain[1])xs.push(distributionX(v,domain)*width/100);}
+    if(sortedValues){for(let i=lowerBound(sortedValues,domain[0]);i<sortedValues.length;i++){const v=sortedValues[i];if(v>domain[1])break;xs.push(distributionX(v,domain)*width/100);}}
     else{for(const p of points)if(within(p.value,domain))xs.push(distributionX(p.value,domain)*width/100);xs.sort((a,b)=>a-b);}
     const centers=[];
     for(let i=0;i<xs.length;){
@@ -337,7 +458,7 @@
       // Pointer capture can retarget the synthesized click to the container.
       // Hit-test its actual screen position before deciding it was outside.
       const target=(e.detail>0?document.elementFromPoint(e.clientX,e.clientY):null)||e.target;
-      if(body.contains(target)&&target.closest('.dist-plot,.dist-axis,.structure-heat,.structure-selection'))return;
+      if(body.contains(target)&&target.closest('.dist-plot,.dist-axis,.sr-dist,.structure-heat,.structure-selection'))return;
       gestures.cancel();clearStructureSelection();
     },{capture:true,signal:selectionAbort.signal});
     function requestPaint(){if(!frame)frame=requestAnimationFrame(refreshDistribution);}
@@ -367,35 +488,42 @@
       if(!paintedDomain||paintedDomain[0]!==domain[0]||paintedDomain[1]!==domain[1]){
         paintedDomain=[...domain];paintedTicks=distributionTicks(paintedDomain);revision++;
         const isZoomed=zoomed();
-        rows.classList.toggle('is-zoomed',isZoomed);
+        if(rows.classList.contains('is-zoomed')!==isZoomed)rows.classList.toggle('is-zoomed',isZoomed);
         const chosen=entryByName.get(selectedPoint?.industry);if(chosen)syncDistributionSelection(chosen,selectedPoint,paintedDomain);
         const activePoint=hoveredEntry?.hover||selectedPoint;
         if(activePoint&&overlapBadge(activePoint)!==lastBadge)renderStructureReadout();
         const title=rows.querySelector('.structure-columns .sr-dist .structure-col-title'),label='20日个股收益分布（%）'+(isZoomed?' · 缩放中':'');
         if(title.textContent!==label)title.textContent=label;
-        // Reuse tick nodes as long as the tick values have not changed.
-        const stamp=paintedTicks.join(',');
-        if(axis.dataset.tickStamp!==stamp){axis.innerHTML=paintedTicks.map(v=>`<span style="${at(v,domain)}">${num(v,1)}%</span>`).join('');axis.dataset.tickStamp=stamp;}
-        else for(let i=0;i<paintedTicks.length;i++)axis.children[i].style.left=distributionX(paintedTicks[i],domain)+'%';
+        // Reuse tick span nodes directly without HTML parsing during continuous pan.
+        while(axis.children.length>paintedTicks.length)axis.lastElementChild.remove();
+        while(axis.children.length<paintedTicks.length)axis.append(document.createElement('span'));
+        for(let i=0;i<paintedTicks.length;i++){
+          const tick=axis.children[i],v=paintedTicks[i],text=num(v,1)+'%';
+          if(tick.textContent!==text)tick.textContent=text;
+          tick.style.left=distributionX(v,domain)+'%';
+        }
       }
-      const top=scrollTop-96,bottom=scrollTop+viewHeight+96;
-      // Render visible rows and a small overscan region; scrolled-in rows catch
-      // up to the current shared domain on the next frame.
+      const activePan=body.classList.contains('dist-dragging')||gestures.isGliding();
+      const pad=activePan?16:96,top=scrollTop-pad,bottom=scrollTop+viewHeight+pad;
+      // Render visible rows tightly during active swipes; overscan catches up on settle/scroll.
       for(const entry of entries)if(entry.bottom>=top&&entry.top<=bottom)paintEntry(entry);
     }
     function locate(target,p,type){
-      const entry=target._distributionEntry;
+      const canvas=target?._distributionEntry?target:target?.querySelector?.('canvas');
+      const entry=canvas?._distributionEntry;
       if(!entry||!paintedDomain)return null;
-      const r=target.getBoundingClientRect();
-      return distributionHit(entry.points,paintedDomain,r.width,p.x-r.left,p.y-r.top,type==='touch'?18:12);
+      const r=canvas.getBoundingClientRect(),rawY=p.y-r.top;
+      const y=type==='touch'&&rawY>=-4&&rawY<=32?Math.max(0,Math.min(28,rawY)):rawY;
+      return distributionHit(entry.points,paintedDomain,r.width,p.x-r.left,y,type==='touch'?18:12);
     }
-    const gestures=bindDistributionGestures(body,{getView:()=>domain,full:fullDomain,setView:next=>{
+    const gestures=bindDistributionGestures(body,{getView:()=>domain,getWidth:()=>width,full:fullDomain,onSettle:requestPaint,setView:next=>{
       if(next[0]===domain[0]&&next[1]===domain[1])return;
       domain=next;
       s.distributionDomain=zoomed()?[...domain]:null;
-      persist();
       if(setHoveredPoint(null))renderStructureReadout();
+      const hadFrame=!!frame;
       requestPaint();
+      if(!hadFrame)persist();
     },pointAt:(target,p,type)=>locate(target,p,type)?.i,onPoint:id=>{
       const hit=pointById.get(String(id));if(!hit)return;
       const entry=entryByName.get(hit.industry);
@@ -480,7 +608,7 @@
       };
     }
     host.querySelector('[data-scope]').onchange=e=>{s.structureScope=e.target.value;s.pointBrush=null;body.onclick=null;persist();draw();};
-    draw();return ()=>{selectionAbort.abort();disposeDistribution();};
+    draw();return ()=>{selectionAbort.abort();disposeDistribution();gestures.destroy();};
   }
   function pointRead(p,summary){
     const sector=summary.groups.find(g=>g.name===p.industry)?.sector.at(-1),market=summary.pool.at(-1);
@@ -632,19 +760,23 @@
       fill(near.length>1?near:null);select(chosen.code);
       return ()=>{fill(previousChoices);select(previous);};
     }
-    function begin(p,shift){if(!g)return;drag={view:[...view],anchor:fractions(p),start:local(p),shift};hover=null;}
+    function begin(p,shift){if(!g)return;drag={start:shift?local(p):null,last:p,moved:false,shift};hover=null;}
     function move(p,start){
-      if(!drag||!g||Math.hypot(p.x-start.x,p.y-start.y)<6)return;
-      const q=local(p);
+      if(!drag||!g)return;
+      if(!drag.moved){
+        if(Math.hypot(p.x-start.x,p.y-start.y)<(drag.shift?6:3))return;
+        drag.moved=true;drag.last=p;
+      }
       if(drag.shift){
-        const a=drag.start,b={x:clamp(q.x,g.left,g.right),y:clamp(q.y,g.top,g.bottom)},c={x:clamp(a.x,g.left,g.right),y:clamp(a.y,g.top,g.bottom)};
+        const q=local(p),a=drag.start||q,b={x:clamp(q.x,g.left,g.right),y:clamp(q.y,g.top,g.bottom)},c={x:clamp(a.x,g.left,g.right),y:clamp(a.y,g.top,g.bottom)};
         brushBox=[c,b];const rect=svg.querySelector('.brush-box');
         for(const [k,v] of Object.entries({x:Math.min(c.x,b.x),y:Math.min(c.y,b.y),width:Math.abs(c.x-b.x),height:Math.abs(c.y-b.y)}))rect?.setAttribute(k,v);
         return;
       }
       if(!isZoomed())return;
-      const [fx,fy]=fractions(p);
-      setView([...scatterRange(drag.view.slice(0,2),base.slice(0,2),1,drag.anchor[0],fx),...scatterRange(drag.view.slice(2),base.slice(2),1,drag.anchor[1],fy)]);
+      const dx=(p.x-drag.last.x)/Math.max(1,g.width),dy=(drag.last.y-p.y)/Math.max(1,g.height);
+      drag.last=p;
+      setView([...scatterRange(view.slice(0,2),base.slice(0,2),1,0,dx),...scatterRange(view.slice(2),base.slice(2),1,0,dy)]);
     }
     function cancel(){drag=null;brushBox=null;const rect=svg.querySelector('.brush-box');rect?.setAttribute('width',0);rect?.setAttribute('height',0);}
     function finish(){

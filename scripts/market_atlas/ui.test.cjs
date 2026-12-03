@@ -278,6 +278,58 @@ test('distribution gestures use a common bounded horizontal viewport',()=>{
   body.onpointerup({pointerId:1,clientX:-60,clientY:10});
   assert.equal(body.classList.set.has('dist-dragging'),false);
  }
+ {
+  // Mobile consecutive touch swipes: row-gap hit target, 3px X-axis lock with preventDefault,
+  // inertia coasting on flick release, and catching mid-glide without misfiring a tap.
+  let current=[-15,75],clock=100,rafId=0;
+  const listeners=new Map(),frames=new Map(),taps=[];
+  const sr={getBoundingClientRect:()=>({left:80,top:40,width:180,height:28}),closest:s=>s.includes('.sr-dist')?sr:null};
+  const rowGapTarget={closest:s=>s==='.structure-row'?{querySelector:q=>q==='.sr-dist'?sr:null}:null};
+  const body={isConnected:true,classList:{set:new Set(),add(c){this.set.add(c);},remove(c){this.set.delete(c);}},
+   addEventListener(type,fn){listeners.set(type,fn);},setPointerCapture(){},hasPointerCapture:()=>false,releasePointerCapture(){}};
+  const ctl=bindDistributionGestures(body,{getView:()=>current,getWidth:()=>180,full,setView:v=>{current=v;},onPoint:id=>taps.push(id),pointAt:()=>7,
+   raf:fn=>{const id=++rafId;frames.set(id,fn);return id;},caf:id=>frames.delete(id),now:()=>clock});
+  // PointerEvent with pointerType='touch' must be ignored so TouchEvents never double-pan
+  body.onpointerdown({button:0,pointerId:9,pointerType:'touch',clientX:160,clientY:50,target:sr});
+  body.onpointermove({pointerId:9,pointerType:'touch',clientX:100,clientY:50});
+  assert.deepEqual(current,[-15,75]);
+  // Flick 1 starting in the 7px vertical gap between rows (.structure-row within .sr-dist X-range)
+  listeners.get('touchstart')({touches:[{clientX:180,clientY:38}],target:rowGapTarget,cancelable:true,preventDefault(){}});
+  let prevented=0;
+  clock=116;listeners.get('touchmove')({touches:[{clientX:150,clientY:46}],cancelable:true,preventDefault(){prevented++;}});
+  assert.equal(prevented,1,'Horizontal swipe locks X and prevents vertical scroll');
+  // Curving vertically mid-swipe must remain locked to horizontal pan
+  clock=132;listeners.get('touchmove')({touches:[{clientX:110,clientY:80}],cancelable:true,preventDefault(){prevented++;}});
+  assert.equal(prevented,2);
+  const atLift=current[0];assert.ok(atLift>-15);
+  clock=136;listeners.get('touchend')({touches:[]});
+  assert.equal(ctl.isGliding(),true,'Fast flick starts smooth inertia glide');
+  const step=[...frames.values()][0];frames.clear();step(152);
+  assert.ok(current[0]>atLift,'Inertia advances viewport smoothly after finger lift');
+  // Touching down mid-glide stops inertia immediately and lifting without moving must not misfire a stock tap
+  clock=156;listeners.get('touchstart')({touches:[{clientX:160,clientY:50}],target:sr,cancelable:true,preventDefault(){}});
+  assert.equal(ctl.isGliding(),false,'Next touch catches and stops coasting immediately');
+  clock=165;listeners.get('touchend')({touches:[]});
+  assert.deepEqual(taps,[],'Catching a coasting swipe must not select a stock under the thumb');
+  // Vertical touch scroll passes through without preventDefault
+  let vPrevented=0;
+  clock=200;listeners.get('touchstart')({touches:[{clientX:150,clientY:50}],target:sr,cancelable:true,preventDefault(){vPrevented++;}});
+  clock=216;listeners.get('touchmove')({touches:[{clientX:151,clientY:70}],cancelable:true,preventDefault(){vPrevented++;}});
+  assert.equal(vPrevented,0,'Vertical list scroll must never be blocked');
+  ctl.destroy();
+ }
+ {
+  // Disjoint circles batch into one fill() while overlapping circles flush separately to preserve alpha
+  const {paintDistribution}=globalThis.AtlasResearch;
+  let fills=0;
+  const ctx={clearRect(){},setLineDash(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},roundRect(){},arc(){},closePath(){},fill(){fills++;}};
+  const group={p10:[null],p90:[null],median:[null],sector:[null]},colors={muted:'#888',teal:'#0aa',blue:'#48c',slate:'#9ab',main:'#eee',gold:'#da3'};
+  paintDistribution(ctx,200,28,[],group,null,[0,100],[],colors,[10,30,50,70,90]);
+  assert.equal(fills,1,'Five well-separated points batch into a single GPU fill call');
+  fills=0;
+  paintDistribution(ctx,200,28,[],group,null,[0,100],[],colors,[10,11,50]);
+  assert.equal(fills,2,'Overlapping pair (<4.45px) flushes before drawing second circle');
+ }
  assert.deepEqual(validDistributionDomain([-15,75],full),[-15,75]);
  assert.deepEqual(validDistributionDomain([-60-1e-9,30],full),[-60,30]);
  assert.deepEqual(validDistributionDomain(null,full),full);
