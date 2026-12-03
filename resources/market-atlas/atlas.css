@@ -208,7 +208,10 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 @media(hover:hover) and (pointer:fine){
   .structure-rows{--dist-wheel-tint:7%}
   :root[data-theme=dark] .structure-rows{--dist-wheel-tint:6%}
-  .structure-rows :is(.dist-plot,.dist-axis):hover{background:color-mix(in srgb,var(--plot-blue) var(--dist-wheel-tint),transparent)}
+  /* Paint the hover tint on the wrapper with an opaque mix rather than on the
+     <canvas> itself, avoiding GPU premultiplied-alpha bugs on translucent canvas backgrounds. */
+  .structure-rows [data-dist-group]:hover{background:color-mix(in srgb,var(--plot-blue) var(--dist-wheel-tint),var(--bg))}
+  .structure-rows .dist-axis:hover{background:color-mix(in srgb,var(--plot-blue) var(--dist-wheel-tint),var(--surface))}
 }
 @media(min-width:701px) and (hover:hover) and (pointer:fine){
   .structure-columns .sr-dist{position:relative}
@@ -298,3 +301,79 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 
 /* Keep the unpin control in normal flow and reserve its space even when inactive. */
 .mini-chart-head:has(.mini-chart-unpin){gap:8px;align-items:center}.mini-chart-head:has(.mini-chart-unpin) .chart-values{margin-left:auto}.atlas-app .mini-chart-unpin{flex:0 0 26px;min-height:26px;width:26px;padding:0;color:var(--muted);border:1px solid var(--line);border-radius:4px;visibility:hidden}.atlas-app .mini-chart-unpin:not(:disabled){visibility:visible}
+
+/* Make observation dates easier to spot across all charts without cluttering plots. */
+.readout-date-group{display:inline-flex;align-items:center;gap:4px;margin-right:auto;min-width:0}
+.readout-head time,.mini-chart-head .mini-chart-date,.point-toolbar .point-date{
+  display:inline-flex;align-items:center;flex:none;margin-right:0;min-width:0;white-space:nowrap;
+  padding:2px 8px;border-radius:4px;line-height:1.35;letter-spacing:.01em;
+  font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink);
+  background:color-mix(in srgb,var(--plot-blue) 9%,var(--bg));
+  border:1px solid color-mix(in srgb,var(--plot-blue) 26%,var(--line));
+}
+.chart-readout[data-pinned="true"] .readout-head time{
+  color:var(--plot-blue);
+  background:color-mix(in srgb,var(--plot-blue) 13%,var(--bg));
+  border-color:color-mix(in srgb,var(--plot-blue) 48%,var(--line));
+}
+.mini-chart-head .mini-chart-date,.point-toolbar .point-date{padding:1px 7px;font-size:11.5px;color:var(--ink)}
+
+/* Heatmap cell readout: idle shows date + hint; active shows only the hovered/pinned cell. */
+.chart-readout[data-mode="cell"]{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;
+  align-items:center;column-gap:14px;min-height:48px;padding:6px 0;
+}
+.chart-readout[data-mode="cell"] .readout-head{display:contents}
+.chart-readout[data-mode="cell"] .readout-date-group{grid-column:1;grid-row:1;margin-right:0}
+.chart-readout[data-mode="cell"] .readout-primary{
+  grid-column:2;grid-row:1;display:flex;align-items:center;gap:14px;
+  min-height:34px;min-width:0;overflow:hidden;
+}
+.chart-readout[data-mode="cell"] .readout-primary .readout-row{
+  display:inline-flex;align-items:center;gap:8px;min-height:28px;min-width:0;max-width:100%;font-size:13px;
+}
+.chart-readout[data-mode="cell"] .readout-primary .readout-row i{flex:none}
+.chart-readout[data-mode="cell"] .readout-primary .readout-row>strong{margin-left:4px;font-size:14px;font-weight:600}
+.chart-readout[data-mode="cell"] .readout-cell-ref{
+  display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap;flex:none;
+  padding-left:12px;border-left:1px solid var(--line);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;
+}
+.chart-readout[data-mode="cell"] .readout-cell-ref strong{font-weight:500;color:var(--ink)}
+.chart-readout[data-mode="cell"] .readout-drill{grid-column:3;grid-row:1}
+.chart-readout[data-mode="cell"] .readout-toggle{grid-column:4;grid-row:1}
+.chart-readout[data-mode="cell"] .readout-all{grid-column:1/-1;grid-row:2}
+.readout-hint-cell{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.readout-hint-cell .hint-touch{display:none}
+@media(hover:none),(pointer:coarse){
+  .readout-hint-cell .hint-pointer{display:none}
+  .readout-hint-cell .hint-touch{display:inline}
+}
+@media(max-width:760px){
+  .readout-head time,.mini-chart-head .mini-chart-date,.point-toolbar .point-date{
+    padding:1px 6px;font-size:11px;
+  }
+  .mini-chart-head .mini-chart-date{display:flex;width:fit-content;margin:3px 0 0}
+  .chart-readout[data-mode="cell"]{
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-rows:32px minmax(36px,auto) auto;
+    row-gap:4px;column-gap:8px;min-height:80px;padding:6px 0 8px;
+  }
+  .chart-readout[data-mode="cell"] .readout-date-group{grid-column:1;grid-row:1}
+  .chart-readout[data-mode="cell"] .readout-toggle{grid-column:2;grid-row:1;justify-self:end}
+  .chart-readout[data-mode="cell"] .readout-primary{
+    grid-column:1;grid-row:2;gap:8px;min-height:36px;
+  }
+  .chart-readout[data-mode="cell"][data-active="false"] .readout-primary{grid-column:1/-1}
+  .chart-readout[data-mode="cell"] .readout-drill{
+    grid-column:2;grid-row:2;justify-self:end;min-height:32px;padding:4px 9px;font-size:11px;
+  }
+  .chart-readout[data-mode="cell"] .readout-primary .readout-row{
+    display:grid;grid-template-columns:12px minmax(0,1fr) auto;align-items:center;
+    gap:6px;width:100%;font-size:12px;
+  }
+  .chart-readout[data-mode="cell"] .readout-primary .readout-row i{width:12px}
+  .chart-readout[data-mode="cell"] .readout-primary .readout-row>strong{margin-left:0;font-size:13px}
+  .chart-readout[data-mode="cell"] .readout-cell-ref{display:none}
+  .chart-readout[data-mode="cell"] .readout-all{grid-column:1/-1;grid-row:3}
+  .readout-hint-cell{font-size:11px}
+}

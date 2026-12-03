@@ -14,6 +14,8 @@ test('heatmap hover dismissal and second tap cannot leave a ghost selection',()=
  Object.assign(heat,{dates:['d0','d1','d2'],rows:[{id:'a',name:'A'}],index:0,row:0,focus:'a',inspectionActive:true,pinned:null,onInspect:i=>seen.push(i),updateCursor(){}});
  heat.clearInspection(true);
  assert.equal(heat.inspectionActive,false,'Unpinned hover must stop highlighting');
+ assert.equal(heat.row,undefined,'Unpinned hover exit must clear transient row');
+ assert.equal(heat.focus,null,'Unpinned hover exit must clear transient focus');
  assert.equal(heat.index,2,'Leaving an unpinned historical hover must restore latest date');
  assert.deepEqual(seen,[2]);
  heat.inspect=function(){this.inspectionActive=true;this.focus='a';this.row=0;this.index=0;};

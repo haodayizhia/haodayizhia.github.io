@@ -303,7 +303,7 @@
       const sorted=await order(sort);if(ticket!==S.renderSeq)return;
       const heat=new AtlasMaps.Heatmap($('marketChart'),{dates:market.dates,rows:sorted,metric:key,window:S.window,sort,onSort:order,onSorted:value=>{S.marketHeatSort=value;scheduleNavigation();},onInspect:(i,origin)=>observeDate(market.dates[i],origin),onOpenSeries:openIndustry,linkFor:name=>routeURL('industry',name),openLabel:'进入行业',inspectionRows(i,row){
         const hovered=this.rows[row]?.name,names=new Set([hovered,...S.selected].filter(Boolean));
-        return [...(key==='relative'?[]:[{name:'股票池等权',value:market.pool[key][i],unit:unit(key),color:'var(--plot-benchmark)',dash:'6 4',reference:true}]),...this.rows.filter(s=>names.has(s.name)).map(({name,values})=>({id:name,name,canOpen:true,openLabel:'进入行业',value:values[i],unit:unit(key),color:color(name)}))];
+        return [...(key==='relative'?[]:[{name:'股票池等权',shortName:'股票池',value:market.pool[key][i],unit:unit(key),signed:key!=='breadth',color:'var(--plot-benchmark)',dash:'6 4',reference:true}]),...this.rows.filter(s=>names.has(s.name)).map(({name,values})=>({id:name,name,canOpen:true,openLabel:'进入行业',value:values[i],unit:unit(key),signed:key!=='breadth',color:color(name)}))];
       }});heat.setIndex(S.cursor);S.charts.push(heat);
     }catch(error){if(ticket===S.renderSeq){$('marketChart').textContent='热力图排序数据读取失败';notice(error.message,true);}}
   }
@@ -384,7 +384,7 @@
     const sorted=await order(sort);if(ticket!==S.renderSeq)return;
     const heat=new AtlasMaps.Heatmap($('industryChart'),{label:industry+' · 全部成分股强弱热力',rowType:'股票',dates:market.dates,rows:sorted,metric:'relative',window:S.window,sort,onSort:order,onSorted:value=>{S.industryHeatSort=value;scheduleNavigation();},onInspect:(i,origin)=>observeDate(market.dates[i],origin),onOpenSeries:openStock,linkFor:code=>routeURL('stock',code),openLabel:'查看日线',inspectionRows(i,row){
       const hovered=this.rows[row]?.id;
-      return series.filter(s=>s.reference||S.stocks.has(s.id)||s.id===hovered).map(s=>({id:s.id,name:s.name,detail:s.detail,value:s.values[i],color:s.color,dash:s.dash,reference:!!s.reference,unit:'个百分点',canOpen:!s.reference,openLabel:'查看日线'}));
+      return series.filter(s=>s.reference||S.stocks.has(s.id)||s.id===hovered).map(s=>({id:s.id,name:s.name,shortName:s.reference?'本行业':undefined,detail:s.detail,value:s.values[i],signed:true,color:s.color,dash:s.dash,reference:!!s.reference,unit:'个百分点',canOpen:!s.reference,openLabel:'查看日线'}));
     }});heat.setIndex(S.cursor);S.charts.push(heat);
   }
   async function renderIndustry(ticket){

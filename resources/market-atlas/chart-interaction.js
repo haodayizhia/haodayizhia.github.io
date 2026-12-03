@@ -61,7 +61,7 @@
       owner.readout=slot||owner.host.querySelector('.chart-readout');
       const el=owner.readout;if(!el)return;
       if(!el.firstElementChild){
-        el.innerHTML='<div class="readout-head"><time></time><button class="readout-unpin" type="button" title="取消当前关注" aria-label="取消当前关注" hidden>×</button><a class="readout-drill" hidden></a><button class="readout-toggle" type="button" aria-expanded="false"></button></div><div class="readout-primary"></div><div class="readout-all" hidden></div>';
+        el.innerHTML='<div class="readout-head"><span class="readout-date-group"><time></time><button class="readout-unpin" type="button" title="取消当前关注" aria-label="取消当前关注" hidden>×</button></span><a class="readout-drill" hidden></a><button class="readout-toggle" type="button" aria-expanded="false"></button></div><div class="readout-primary"></div><div class="readout-all" hidden></div>';
         el.querySelector('.readout-toggle').addEventListener('click',()=>{const open=el.classList.toggle('is-expanded');if(open)el.renderAll?.();el.querySelector('.readout-all').hidden=!open;el.querySelector('.readout-toggle').setAttribute('aria-expanded',String(open));el.querySelector('.readout-toggle').textContent=toggleText(el,open);window.dispatchEvent(new Event('resize'));});
         el.querySelector('.readout-unpin').addEventListener('click',()=>{const owner=el.owner;owner.clearInspection?.();});
         el.addEventListener('pointerdown',()=>el.owner?.pause?.());
@@ -71,15 +71,18 @@
     render(owner,{date,rows,focus=owner.focus,detailFocus=focus}) {
       const el=owner.readout;if(!el)return;el.owner=owner;
       const {escape:esc,number:num,finite}=root.AtlasCharts;
-      const key=JSON.stringify([date,rows,focus,detailFocus,owner.pinned]);if(el.renderKey===key)return;el.renderKey=key;el.dataset.rows=rows.length;el.dataset.many=String(rows.length>6&&!owner.stock);el.dataset.stock=String(!!owner.stock);const stockGroups=owner.stock?stockReadoutGroups(rows):null;el.dataset.extra=String(stockGroups?.more.length??0);
+      const isCell=owner.readoutMode==='cell';
+      const key=JSON.stringify([date,rows,focus,detailFocus,owner.pinned,isCell]);if(el.renderKey===key)return;el.renderKey=key;el.dataset.rows=rows.length;el.dataset.many=String(rows.length>6&&!owner.stock&&!isCell);el.dataset.stock=String(!!owner.stock);el.dataset.mode=isCell?'cell':owner.stock?'stock':'series';el.dataset.pinned=String(!!owner.pinned);const stockGroups=owner.stock?stockReadoutGroups(rows):null;el.dataset.extra=String(stockGroups?.more.length??0);
       el.querySelector('time').textContent=date+(owner.pinned?' · 关注':'');el.querySelector('.readout-unpin').hidden=!owner.pinned;
-      const button=el.querySelector('.readout-toggle'),hasMore=stockGroups?stockGroups.more.length>0:rows.length>6;button.hidden=!hasMore;if(!hasMore){el.classList.remove('is-expanded');el.querySelector('.readout-all').hidden=true;button.setAttribute('aria-expanded','false');}button.textContent=toggleText(el,el.classList.contains('is-expanded'));
+      const button=el.querySelector('.readout-toggle'),hasMore=stockGroups?stockGroups.more.length>0:isCell?rows.length>1:rows.length>6;button.hidden=!hasMore;if(!hasMore){el.classList.remove('is-expanded');el.querySelector('.readout-all').hidden=true;button.setAttribute('aria-expanded','false');}button.textContent=toggleText(el,el.classList.contains('is-expanded'));
       const focused=rows.find(r=>r.id===focus||r.name===focus);
+      el.dataset.active=String(!!focused);
       // A past hover can offer a drill link without visually selecting a curve.
       const detail=rows.find(r=>r.id===detailFocus||r.name===detailFocus);
       const drill=el.querySelector('.readout-drill');drill.hidden=!detail?.canOpen;if(detail?.canOpen){drill.textContent=detail.openLabel||owner.openLabel||'查看详情';drill.href=owner.linkFor(detail.id);drill.dataset.openSeries=detail.id;drill.setAttribute('aria-label',drill.textContent+'：'+detail.name);}
       const references=rows.filter(r=>r.reference);
       const primary=stockGroups?[...stockGroups.prices,...stockGroups.changes]:
+        isCell?(focused?[focused]:[]):
         rows.length<=6?rows:
         references.length?[...references,...(focused&&!references.includes(focused)?[focused]:[])]:
         focused&&focused!==rows[0]?[rows[0],focused]:rows.slice(0,1);
@@ -91,10 +94,12 @@
            r.canOpen?'<a class="readout-open" href="'+esc(owner.linkFor(r.id))+'" data-open-series="'+esc(r.id)+'" aria-label="'+esc(r.openLabel||owner.openLabel||'查看详情')+'：'+esc(r.name)+'">'+label+' ↗</a>':'<span title="'+esc(r.title||r.name)+'">'+label+'</span>';
          return '<div class="readout-row'+(focus===r.id?' is-focused':'')+'"><i style="color:'+(r.color||'var(--plot-main)')+';border-top:2px '+(r.dash?'dashed':'solid')+' currentColor;background:transparent"></i>'+identity+'<strong'+(r.signed&&finite(r.value)&&r.value!==0?' class="'+(r.value>0?'readout-rise':'readout-fall')+'"':'')+'>'+(finite(r.value)?(r.signed&&r.value>0?'+':'')+num(r.value,r.digits??2):'—')+'<small class="readout-unit'+(r.unit==='%'?' is-percent':'')+'">'+(finite(r.value)?esc(r.unit||''):'')+'</small></strong></div>';
        };
+      const cellRef=r=>'<span class="readout-cell-ref" title="'+esc(r.name)+'">'+esc(r.shortName||r.name)+' <strong>'+(finite(r.value)?(r.signed&&r.value>0?'+':'')+num(r.value,r.digits??2)+'<small class="readout-unit'+(r.unit==='%'?' is-percent':'')+'">'+esc(r.unit||'')+'</small>':'—')+'</strong></span>';
       const auxiliary=primary.filter(r=>r.auxiliary);
       const auxiliaryCell=r=>'<div class="readout-aux-cell"><span title="'+esc(r.name)+'">'+esc(r.name)+'</span><strong>'+(finite(r.value)?num(r.value,r.digits??2)+esc(r.unit||''):'—')+'</strong></div>';
       el.querySelector('.readout-primary').innerHTML=stockGroups?
         '<div class="stock-readout-prices">'+stockGroups.prices.map(stockReadoutCell).join('')+'</div><div class="stock-readout-changes">'+stockGroups.changes.map(stockReadoutCell).join('')+'</div>':
+        isCell?(focused?primary.map(row).join('')+references.filter(r=>r!==focused).map(cellRef).join(''):'<span class="readout-hint readout-hint-cell"><span class="hint-pointer">指向或点选色块查看数值</span><span class="hint-touch">点按色块查看数值</span></span>'):
         (auxiliary.length?'<div class="readout-curve-group">'+primary.filter(r=>!r.auxiliary).map(row).join('')+'</div><div class="readout-aux-group"><span class="readout-aux-label">区间累计收益</span><div class="readout-aux-values">'+auxiliary.map(auxiliaryCell).join('')+'</div></div>':primary.map(row).join(''))+(rows.length>6&&!focused?'<span class="readout-hint">展开全部列表可选择密集曲线</span>':'');
       el.renderAll=()=>{
          const container=el.querySelector('.readout-all');

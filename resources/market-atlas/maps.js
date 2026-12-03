@@ -23,7 +23,7 @@
   }
   class Heatmap {
     constructor(host,options) {
-      this.host=host;Object.assign(this,{rowHeight:30,index:options.dates.length-1},options);this.fitted=false;this.firstPosition=true;this.rowType=this.rowType||'行业';this.abort=new AbortController();host.classList.add('heatmap-host');
+      this.host=host;Object.assign(this,{rowHeight:30,index:options.dates.length-1},options);this.readoutMode='cell';this.fitted=false;this.firstPosition=true;this.rowType=this.rowType||'行业';this.abort=new AbortController();host.classList.add('heatmap-host');
       host.innerHTML=toolbar('时间轴滚轮或双指缩放 · 向左浏览历史')+'<div class="chart-readout"></div><p class="heat-empty plot-empty" hidden>当前样本没有可显示数据，请调整区间或样本口径。</p><div class="heat-layout"><div class="heat-corner">行业</div><div class="heat-head" title="在时间轴上滚轮缩放日期"><canvas></canvas></div><div class="heat-names"><div></div></div><div class="heat-scroll"><div class="heat-stage"><canvas aria-label="完整行业时间热力图" tabindex="0"></canvas><div class="heat-cursor"></div><div class="heat-selection" hidden></div></div></div></div><p class="map-caption"></p>';
       if(this.sort&&this.onSort){
         const bar=document.createElement('div');bar.className='heat-sortbar';
@@ -92,7 +92,7 @@
       const r=this.surface.getBoundingClientRect(),x=p?clamp(p.x-r.left,0,r.width):r.width,anchor=(this.surface.scrollLeft+x)/this.cellWidth;
       const min=this.surface.clientWidth/this.dates.length;this.cellWidth=clamp(this.cellWidth*factor,min,40);this.fitted=this.cellWidth<=min+.001;this.draw();this.surface.scrollLeft=anchor*this.cellWidth-x;this.drawHeader();this.navigator?.update();
     }
-    updateCursor(){this.host.querySelector('.chart-date').textContent=this.dates[this.index];this.surface.querySelector('.heat-cursor').hidden=!this.inspectionActive;this.surface.querySelector('.heat-cursor').style.left=(this.index+.5)*this.cellWidth+'px';const cell=this.surface.querySelector('.heat-selection');cell.hidden=!this.inspectionActive||this.row===undefined;if(this.row!==undefined){Object.assign(cell.style,{left:this.index*this.cellWidth+'px',top:this.row*this.rowHeight+'px',width:Math.max(2,this.cellWidth)+'px',height:this.rowHeight-3+'px'});}this.focus=this.rows[this.row]?.id||this.rows[this.row]?.name;root.AtlasInspector.render(this,{date:this.dates[this.index],rows:this.inspectionRows(this.index,this.row),focus:this.inspectionActive?this.focus:null,detailFocus:this.focus});}
+    updateCursor(){this.host.querySelector('.chart-date').textContent=this.dates[this.index];this.surface.querySelector('.heat-cursor').hidden=!this.inspectionActive;this.surface.querySelector('.heat-cursor').style.left=(this.index+.5)*this.cellWidth+'px';const cell=this.surface.querySelector('.heat-selection');cell.hidden=!this.inspectionActive||this.row===undefined;if(this.row!==undefined){Object.assign(cell.style,{left:this.index*this.cellWidth+'px',top:this.row*this.rowHeight+'px',width:Math.max(2,this.cellWidth)+'px',height:this.rowHeight-3+'px'});}this.focus=this.rows[this.row]?.id||this.rows[this.row]?.name;const activeFocus=this.inspectionActive?this.focus:null;root.AtlasInspector.render(this,{date:this.dates[this.index],rows:this.inspectionRows(this.index,this.row),focus:activeFocus,detailFocus:activeFocus});}
     clearInspection(keepReadout=false){
       const wasInspecting=!!this.inspectionActive;
       if(keepReadout&&this.pinned){
@@ -100,7 +100,8 @@
         this.row=row>=0?row:undefined;this.inspectionActive=row>=0;
       }else{
         this.inspectionActive=false;
-        if(!keepReadout){this.row=undefined;this.focus=null;this.pinned=null;}
+        this.row=undefined;this.focus=null;
+        if(!keepReadout)this.pinned=null;
         if(wasInspecting&&this.index!==this.dates.length-1){
           this.index=this.dates.length-1;this.onInspect?.(this.index,this);
         }

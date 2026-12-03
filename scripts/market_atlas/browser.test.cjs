@@ -131,7 +131,8 @@ const server=http.createServer((req,res)=>{
  }
  async function checkDistributionWheelHint(p){
   const rows=p.locator('#structureBody .structure-rows');
-  const plot=rows.locator('.dist-plot').nth(6),other=rows.locator('.dist-plot').nth(7);
+  const cell=rows.locator('[data-dist-group]').nth(6),otherCell=rows.locator('[data-dist-group]').nth(7);
+  const plot=rows.locator('.dist-plot').nth(6);
   const hint=rows.locator('.dist-wheel-hint'),axis=rows.locator('.dist-axis');
   const zoom=hint.locator('.dist-wheel-zoom'),scroll=hint.locator('.dist-wheel-scroll');
   const title=rows.locator('.structure-columns .sr-dist .structure-col-title');
@@ -145,13 +146,16 @@ const server=http.createServer((req,res)=>{
    if(await theme()!==mode)await p.locator('button[data-theme]').click();
    await plot.scrollIntoViewIfNeeded();
    const box=await plot.boundingBox(),y=box.y+box.height/2;
+   assert.equal(await fill(cell),clear,'The idle cell must have no tint');
    assert.equal(await fill(plot),clear,'The idle canvas must have no tint');
    await p.mouse.move(box.x+box.width-2,y);
    assert.ok(await zoom.isVisible(),'The shortcut must be visible even on blank canvas space');
    assert.equal(await zoom.textContent(),'Ctrl + 滚轮缩放');
-   const color=await fill(plot);
+   const color=await fill(cell);
    assert.notEqual(color,clear);
-   assert.equal(await fill(other),clear,'Only the hovered canvas should be tinted');
+   assert.ok(color.startsWith('rgb('),'Hover tint must be an opaque mixed color, not translucent alpha');
+   assert.equal(await fill(plot),clear,'Canvas element itself must keep transparent background to avoid GPU alpha bugs');
+   assert.equal(await fill(otherCell),clear,'Only the hovered row should be tinted');
    assert.deepEqual(await plot.boundingBox(),box,'The tint must not resize or move the canvas');
    const caption=await title.evaluate(el=>{const range=document.createRange();range.selectNodeContents(el);return range.getBoundingClientRect().right;});
    assert.ok(caption<(await hint.boundingBox()).x,'The hint overlaps the column title');
@@ -160,7 +164,7 @@ const server=http.createServer((req,res)=>{
    await p.mouse.move(box.x+box.width+2,y);
    assert.ok(await scroll.isVisible(),'Leaving the real canvas edge should signal row scrolling');
    assert.equal(await zoom.isVisible(),false);
-   assert.equal(await fill(plot),clear);
+   assert.equal(await fill(cell),clear);
   }
   assert.notEqual(colors[0],colors[1],'Light and dark themes should use their respective tint');
   await p.locator('button[data-theme]').click();
@@ -468,8 +472,17 @@ const server=http.createServer((req,res)=>{
    await checkHeatAxis();
   assert.equal(await page.locator('.heat-selection:not([hidden]),.heat-cursor:not([hidden])').count(),0);const heatStart=await state(()=>{const c=AtlasWorkspace.state.charts[0];return{cell:c.cellWidth,left:c.surface.scrollLeft,max:c.surface.scrollWidth-c.surface.clientWidth};});assert.ok(heatStart.cell>=4,'Full-history heatmap starts too compressed');assert.ok(Math.abs(heatStart.left-heatStart.max)<=2,'Heatmap should open at the most recent dates');
   const width=await state(()=>AtlasWorkspace.state.charts[0].cellWidth);await page.locator('[data-map-action=in]').click();assert.ok(await state(()=>AtlasWorkspace.state.charts[0].cellWidth)>width);await page.locator('.heatmap-host [data-map-action=reset]').click();assert.ok(Math.abs((await state(()=>AtlasWorkspace.state.charts[0].cellWidth))-width)<.01,'Reset should restore readable default zoom');assert.equal(await page.locator('.heatmap-host .atlas-time-nav').count(),1);await page.locator('.heatmap-host [data-map-action=in]').click();const heatNavBefore=await state(()=>AtlasWorkspace.state.charts[0].surface.scrollLeft);await dragNav(page,'.heatmap-host .atlas-time-track','middle',-23);assert.ok(await state(()=>AtlasWorkspace.state.charts[0].surface.scrollLeft)<heatNavBefore,'Heatmap navigator did not pan');await page.locator('.heatmap-host [data-map-action=reset]').click();await checkHeatAxis();await fit();
-  await page.locator('.heatmap-host').scrollIntoViewIfNeeded();for(let n=0;n<12&&(await state(()=>AtlasWorkspace.state.charts[0].cellWidth))<6;n++)await page.locator('.heatmap-host [data-map-action=in]').click();const heatCellWidth=await state(()=>AtlasWorkspace.state.charts[0].cellWidth);assert.ok(heatCellWidth>=6,'Heatmap cell is too narrow for precise touch');await page.locator('.heat-scroll').evaluate(el=>el.scrollLeft=0);box=await page.locator('.heat-scroll').boundingBox();await touch('touchStart',[{x:box.x+heatCellWidth/2,y:box.y+15}]);await touch('touchEnd',[]);
-  assert.equal(await state(()=>AtlasWorkspace.state.cursor),0);await outsidePlot(page.locator('.chart-readout'),page.locator('.heat-layout'));await shot('390-full-history-heat');await page.locator('.interaction-note').tap();assert.equal(await page.locator('.heat-selection').isHidden(),true);assert.equal(await page.locator('.heat-cursor').isHidden(),true);assert.equal(await state(()=>!!AtlasWorkspace.state.charts[0].focus),false);await page.locator('.heatmap-host [data-map-action=reset]').click();assert.equal(await state(()=>AtlasWorkspace.state.cursor),total-1);assert.ok(await state(()=>{const c=AtlasWorkspace.state.charts[0];return c.index===c.dates.length-1&&Math.abs(c.surface.scrollLeft-(c.surface.scrollWidth-c.surface.clientWidth))<=2;}),'Heatmap reset date/scroll mismatch');assert.ok(await state(()=>document.documentElement.scrollWidth<=innerWidth),'Heatmap reset overflow');await state(()=>AtlasWorkspace.observeDate(AtlasWorkspace.state.market.dates[0]));await page.locator('[data-display=lines]').click();await page.waitForFunction(()=>AtlasWorkspace.state.charts[0] instanceof AtlasCharts.Chart);await page.locator('[data-display=heat]').click();await page.waitForFunction(()=>AtlasWorkspace.state.charts[0] instanceof AtlasMaps.Heatmap);assert.ok(await state(()=>{const c=AtlasWorkspace.state.charts[0],s=AtlasWorkspace.state;return s.cursor===s.market.dates.length-1&&c.index===c.dates.length-1&&Math.abs(c.surface.scrollLeft-(c.surface.scrollWidth-c.surface.clientWidth))<=2;}),'Reopening heatmap after inspecting old dates must show latest date');
+  await page.locator('.heatmap-host').scrollIntoViewIfNeeded();
+  assert.equal(await page.locator('.heatmap-host .chart-readout').getAttribute('data-mode'),'cell');
+  assert.equal(await page.locator('.heatmap-host .readout-primary .readout-row').count(),0,'Idle heatmap must not pre-display row 0');
+  assert.equal(await page.locator('.heatmap-host .readout-drill').isVisible(),false,'Idle heatmap must hide drill action');
+  const mobileHeatIdleHeight=(await page.locator('.heatmap-host .chart-readout').boundingBox()).height;
+  for(let n=0;n<12&&(await state(()=>AtlasWorkspace.state.charts[0].cellWidth))<6;n++)await page.locator('.heatmap-host [data-map-action=in]').click();const heatCellWidth=await state(()=>AtlasWorkspace.state.charts[0].cellWidth);assert.ok(heatCellWidth>=6,'Heatmap cell is too narrow for precise touch');await page.locator('.heat-scroll').evaluate(el=>el.scrollLeft=0);box=await page.locator('.heat-scroll').boundingBox();await touch('touchStart',[{x:box.x+heatCellWidth/2,y:box.y+45}]);await touch('touchEnd',[]);
+  assert.equal(await state(()=>AtlasWorkspace.state.cursor),0);
+  assert.equal(await page.locator('.heatmap-host .readout-primary .readout-row').count(),1,'Selected heatmap cell must display only the selected row, never row 0 alongside it');
+  assert.equal(await page.locator('.heatmap-host .readout-drill').isVisible(),true,'Selected heatmap cell must show drill action');
+  assert.ok(Math.abs((await page.locator('.heatmap-host .chart-readout').boundingBox()).height-mobileHeatIdleHeight)<=1,'Mobile heatmap readout height must stay stable when selecting a cell');
+  await outsidePlot(page.locator('.chart-readout'),page.locator('.heat-layout'));await shot('390-full-history-heat');await page.locator('.interaction-note').tap();assert.equal(await page.locator('.heat-selection').isHidden(),true);assert.equal(await page.locator('.heat-cursor').isHidden(),true);assert.equal(await state(()=>!!AtlasWorkspace.state.charts[0].focus),false);assert.equal(await page.locator('.heatmap-host .readout-primary .readout-row').count(),0);assert.equal(await page.locator('.heatmap-host .readout-drill').isVisible(),false);await page.locator('.heatmap-host [data-map-action=reset]').click();assert.equal(await state(()=>AtlasWorkspace.state.cursor),total-1);assert.ok(await state(()=>{const c=AtlasWorkspace.state.charts[0];return c.index===c.dates.length-1&&Math.abs(c.surface.scrollLeft-(c.surface.scrollWidth-c.surface.clientWidth))<=2;}),'Heatmap reset date/scroll mismatch');assert.ok(await state(()=>document.documentElement.scrollWidth<=innerWidth),'Heatmap reset overflow');await state(()=>AtlasWorkspace.observeDate(AtlasWorkspace.state.market.dates[0]));await page.locator('[data-display=lines]').click();await page.waitForFunction(()=>AtlasWorkspace.state.charts[0] instanceof AtlasCharts.Chart);await page.locator('[data-display=heat]').click();await page.waitForFunction(()=>AtlasWorkspace.state.charts[0] instanceof AtlasMaps.Heatmap);assert.ok(await state(()=>{const c=AtlasWorkspace.state.charts[0],s=AtlasWorkspace.state;return s.cursor===s.market.dates.length-1&&c.index===c.dates.length-1&&Math.abs(c.surface.scrollLeft-(c.surface.scrollWidth-c.surface.clientWidth))<=2;}),'Reopening heatmap after inspecting old dates must show latest date');
   await page.locator('#openComparison').click();await page.locator('#selectAllComparison').click();await backdrop('#atlasCompareDialog');
   await page.locator('[data-display=rotation]').click();await page.waitForFunction(()=>AtlasWorkspace.state.charts[0]?.independentDate);
   assert.ok(await state(()=>{const c=AtlasWorkspace.state.charts[0];return !c.inspectionActive&&!c.pinned&&!c.focus;}),'Rotation must not preselect an industry');
@@ -542,7 +555,21 @@ const server=http.createServer((req,res)=>{
   const option=await desktop.locator('#atlasMetric option').first().evaluate(el=>({bg:getComputedStyle(el).backgroundColor,ink:getComputedStyle(el).color,scheme:getComputedStyle(el.parentElement).colorScheme}));assert.deepEqual(option,{bg:'rgb(16, 23, 34)',ink:'rgb(237, 241, 247)',scheme:'dark'});
   await desktop.locator('#atlasMetric').click();await desktop.screenshot({path:path.join(out,'1440-dark-native-dropdown.png')});await desktop.keyboard.press('Escape');
   for(const width of [1920,2560]){await desktop.setViewportSize({width,height:1000});await desktop.waitForFunction(width=>{const c=AtlasWorkspace.state.charts[0];return innerWidth===width&&c.w>1200&&c.w<=1440&&Math.abs(c.w-c.surface.getBoundingClientRect().width)<.6;},width);const layout=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return{canvas:c.w,labels:[...c.svg.querySelectorAll('.axis-label')].map(el=>{const b=el.getBBox();return[b.x,b.x+b.width];}),unit:c.host.querySelector('.chart-label .chart-unit').textContent};});assert.ok(layout.canvas>1200&&layout.canvas<=1440,'Chart width should follow the 1440px layout');assert.ok(layout.labels.every(([left,right])=>left>=-.5&&right<=layout.canvas+.5),'Wide chart clipped axis labels');assert.equal(layout.unit,'（%）');assert.ok(await desktop.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await desktop.locator('.workspace-plot').screenshot({path:path.join(out,width+'-expanded-chart.png')});}await desktop.setViewportSize({width:1440,height:1000});
-  await desktop.locator('[data-display=heat]').click();await desktop.waitForFunction(()=>AtlasWorkspace.state.charts[0] instanceof AtlasMaps.Heatmap);const wheelStart=await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].cellWidth);await desktop.locator('.heat-head').hover();await desktop.mouse.wheel(0,-180);await desktop.waitForFunction(w=>AtlasWorkspace.state.charts[0].cellWidth>w,wheelStart);await desktop.locator('[data-display=lines]').click();
+  await desktop.locator('[data-display=heat]').click();await desktop.waitForFunction(()=>AtlasWorkspace.state.charts[0] instanceof AtlasMaps.Heatmap);
+  assert.equal(await desktop.locator('.heatmap-host .readout-primary .readout-row').count(),0,'Desktop idle heatmap must show only date and hint');
+  assert.equal(await desktop.locator('.heatmap-host .readout-drill').isVisible(),false,'Desktop idle heatmap must hide drill action');
+  const desktopHeatIdleH=(await desktop.locator('.heatmap-host .chart-readout').boundingBox()).height;
+  await desktop.locator('.workspace-plot').screenshot({path:path.join(out,'1440-heat-idle.png')});
+  const heatBox=await desktop.locator('.heat-scroll').boundingBox();
+  await desktop.mouse.move(heatBox.x+heatBox.width-20,heatBox.y+75);
+  await desktop.waitForFunction(()=>document.querySelectorAll('.heatmap-host .readout-primary .readout-row').length===1);
+  assert.equal(await desktop.locator('.heatmap-host .readout-drill').isVisible(),true);
+  assert.ok(Math.abs((await desktop.locator('.heatmap-host .chart-readout').boundingBox()).height-desktopHeatIdleH)<=1,'Desktop heatmap readout height must not jitter on hover');
+  await desktop.locator('.workspace-plot').screenshot({path:path.join(out,'1440-heat-hover.png')});
+  await desktop.mouse.move(2,2);
+  await desktop.waitForFunction(()=>document.querySelectorAll('.heatmap-host .readout-primary .readout-row').length===0);
+  assert.equal(await desktop.locator('.heatmap-host .readout-drill').isVisible(),false,'Leaving unpinned heatmap hover must hide drill action');
+  const wheelStart=await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].cellWidth);await desktop.locator('.heat-head').hover();await desktop.mouse.wheel(0,-180);await desktop.waitForFunction(w=>AtlasWorkspace.state.charts[0].cellWidth>w,wheelStart);await desktop.locator('[data-display=lines]').click();
   await desktop.locator('[data-display=rotation]').click();await desktop.waitForFunction(()=>AtlasWorkspace.state.charts[0]?.independentDate);await desktop.locator('.scatter-host').scrollIntoViewIfNeeded();
   pts=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0],r=c.surface.getBoundingClientRect(),p=[...c.points].sort((a,b)=>a.x-b.x);return[p[0],p.at(-1)].map(p=>({x:r.x+c.X(p.x),y:r.y+c.Y(p.y)}));});await desktop.mouse.move(pts[0].x,pts[0].y);const d=await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].focus);await desktop.mouse.move(pts[1].x,pts[1].y);assert.notEqual(await desktop.evaluate(()=>AtlasWorkspace.state.charts[0].focus),d);await desktop.screenshot({path:path.join(out,'1440-rotation-hover.png'),fullPage:true});const rotationDrill=await desktop.locator('.readout-drill').boundingBox();await desktop.mouse.move(rotationDrill.x+rotationDrill.width/2,rotationDrill.y+rotationDrill.height/2);assert.equal(await desktop.locator('.rotation-trail,.point-label').count(),0);assert.equal(await desktop.locator('.readout-drill').isVisible(),true);await desktop.locator('.interaction-note').click();assert.equal(await desktop.evaluate(()=>!!AtlasWorkspace.state.charts[0].focus),false);
   const pinnedPoint=await desktop.evaluate(()=>{const c=AtlasWorkspace.state.charts[0],p=c.points[0],r=c.surface.getBoundingClientRect();return{x:r.left+c.X(p.x),y:r.top+c.Y(p.y),name:p.name};});
