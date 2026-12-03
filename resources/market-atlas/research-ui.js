@@ -23,7 +23,7 @@
     return AtlasCharts.ticks(domain[0],domain[1],4).filter(v=>within(v,domain));
   }
   function distributionAxis(domain){
-    return `<div class="dist-axis" tabindex="0" role="group" aria-label="20日收益共享横轴" title="滚轮翻行 · Ctrl + 滚轮缩放 · 拖动平移 · 双指缩放 · 双击复原；键盘 + / − / ← / → / 0">${distributionTicks(domain).map(v=>`<span style="${at(v,domain)}">${num(v,1)}%</span>`).join('')}</div>`;
+    return `<div class="dist-axis" tabindex="0" role="group" aria-label="20日收益共享横轴">${distributionTicks(domain).map(v=>`<span style="${at(v,domain)}">${num(v,1)}%</span>`).join('')}</div>`;
   }
   // Transform one shared domain. The original anchor remains under the pointer,
   // unless the requested view would extend beyond the complete data range.
@@ -35,6 +35,12 @@
     const pivot=view[0]+span*from;
     const left=Math.max(full[0],Math.min(full[1]-width,pivot-width*to));
     return [left,left+width];
+  }
+  function distributionPan(view,full,deltaFraction){
+    const total=full[1]-full[0],span=view[1]-view[0];
+    if(!finite(deltaFraction)||span>=total-1e-9)return [...full];
+    const left=Math.max(full[0],Math.min(full[1]-span,view[0]-deltaFraction*span));
+    return [left,left+span];
   }
   function validDistributionDomain(saved,full){
     if(!Array.isArray(saved)||saved.length!==2||!saved.every(finite))return [...full];
@@ -76,12 +82,13 @@
     }
     body.onpointerdown=e=>{
       const target=cell(e);if(!target||e.button!==0||active.size>=2)return;
+      target.closest('.dist-axis')?.classList.add('pointer-focused');
       if(active.size&&e.pointerType!=='touch')return;
       const p=coord(e);active.set(e.pointerId,p);
       body.setPointerCapture(e.pointerId);
       if(active.size===2){beginPinch();return;}
       const rect=target.getBoundingClientRect();
-      gesture={mode:'single',type:e.pointerType,rect,view:[...getView()],start:p,anchor:fraction(p.x,rect),moved:false,id:pointAt?pointAt(target,p,e.pointerType):e.target.closest('[data-point-id]')?.dataset.pointId};
+      gesture={mode:'single',type:e.pointerType,rect,view:[...getView()],start:p,last:p,anchor:fraction(p.x,rect),moved:false,panning:false,id:pointAt?pointAt(target,p,e.pointerType):e.target.closest('[data-point-id]')?.dataset.pointId};
     };
     body.onpointermove=e=>{
       if(!active.has(e.pointerId)||!gesture)return;
@@ -90,12 +97,19 @@
         const now=pinch();transform(gesture.view,now.d/gesture.distance,gesture.anchor,fraction(now.x,gesture.rect));return;
       }
       if(gesture.mode!=='single')return;
-      const dx=p.x-gesture.start.x,dy=p.y-gesture.start.y;
-      if(!gesture.moved&&Math.hypot(dx,dy)>6){gesture.moved=true;clearTap();}
+      const dx=p.x-gesture.start.x,dy=p.y-gesture.start.y,threshold=gesture.type==='touch'?6:2.5;
+      if(!gesture.moved&&Math.hypot(dx,dy)>threshold){gesture.moved=true;clearTap();}
       if(!gesture.moved)return;
-      if(gesture.type==='touch'&&Math.abs(dx)<=Math.abs(dy))return;
-      body.classList.add('dist-dragging');
-      transform(gesture.view,1,gesture.anchor,fraction(p.x,gesture.rect));
+      if(!gesture.panning){
+        if(gesture.type==='touch'&&Math.abs(dx)<=Math.abs(dy))return;
+        gesture.panning=true;
+        gesture.last={x:gesture.start.x+Math.sign(dx)*Math.min(Math.abs(dx),threshold),y:gesture.start.y};
+      }
+      const delta=(p.x-gesture.last.x)/Math.max(1,gesture.rect.width);
+      gesture.last=p;
+      const current=getView();
+      if(current[1]-current[0]<full[1]-full[0]-1e-9)body.classList.add('dist-dragging');
+      setView(distributionPan(current,full,delta));
     };
     const end=(e,cancel=false)=>{
       if(!active.has(e.pointerId))return;
@@ -123,7 +137,8 @@
     const attachWheel=target=>target.addEventListener('wheel',wheel,{passive:false});
     body.ondblclick=e=>{if(cell(e)){e.preventDefault();reset();}};
     body.onkeydown=e=>{
-      if(!e.target.closest('.dist-axis'))return;
+      const axis=e.target.closest('.dist-axis');if(!axis)return;
+      axis.classList.remove('pointer-focused');
       const key=e.key;if(!['+','=','-','0','ArrowLeft','ArrowRight'].includes(key))return;
       e.preventDefault();clearTap();
       if(key==='0'){reset();return;}
@@ -151,7 +166,7 @@
     entry.row.classList.toggle('dist-row-selected',chosen);
     placeDistributionMarker(entry.marker,chosen?selected:null,domain);
   }
-  function paintDistribution(ctx,width,height,points,group,market,domain,ticks,colors){
+  function paintDistribution(ctx,width,height,points,group,market,domain,ticks,colors,sortedValues=null){
     const X=v=>distributionX(v,domain)*width/100;
     const guide=(v,color,lineWidth,alpha=1,dash=[],top=0,bottom=height)=>{
       if(!within(v,domain))return;
@@ -168,7 +183,7 @@
       const a=Math.max(lo,domain[0]),b=Math.min(hi,domain[1]);
       if(a<b){const x=X(a),w=X(b)-x;ctx.beginPath();ctx.roundRect(x,15,w,4,Math.min(2,w/2));ctx.fill();}
     }
-    const ringCenters=distributionOverlapCenters(points,domain,width);
+    const ringCenters=distributionOverlapCenters(points,domain,width,2.2,5.5,sortedValues);
     if(ringCenters.length){
       ctx.strokeStyle=colors.slate;ctx.lineWidth=1;ctx.globalAlpha=.52;
       for(const cx of ringCenters){ctx.beginPath();ctx.arc(cx,17,4.3,0,Math.PI*2);ctx.stroke();}
@@ -204,11 +219,11 @@
     const hx=distributionX(hit.value,domain)*width/100;
     return points.filter(p=>within(p.value,domain)&&Math.abs(distributionX(p.value,domain)*width/100-hx)<=tol);
   }
-  function distributionOverlapCenters(points,domain,width,tol=2.2,clearance=5.5){
+  function distributionOverlapCenters(points,domain,width,tol=2.2,clearance=5.5,sortedValues=null){
     if(!width)return [];
     const xs=[];
-    for(const p of points)if(within(p.value,domain))xs.push(distributionX(p.value,domain)*width/100);
-    xs.sort((a,b)=>a-b);
+    if(sortedValues){for(const v of sortedValues)if(v>=domain[0]&&v<=domain[1])xs.push(distributionX(v,domain)*width/100);}
+    else{for(const p of points)if(within(p.value,domain))xs.push(distributionX(p.value,domain)*width/100);xs.sort((a,b)=>a-b);}
     const centers=[];
     for(let i=0;i<xs.length;){
       let j=i+1;
@@ -258,8 +273,8 @@
     const groupByName=new Map(summary.groups.map(g=>[g.name,g]));
     const colorTokens={muted:'--muted',teal:'--plot-teal',blue:'--plot-blue',range:'--plot-range',slate:'--plot-slate',main:'--plot-main',gold:'--plot-gold'};
     const pointById=new Map(points.map(p=>[String(p.i),p]));
-    let frame=0,rows=null,entries=[],width=0,dpr=1,colors=null,paintedDomain=null,paintedTicks=[],revision=0,observer=null,scatterCleanup=null;
-    let selectedPoint=null,hoveredEntry=null,selectedHeat='';
+    let frame=0,rows=null,entries=[],width=0,rowsHeight=0,dpr=1,colors=null,paintedDomain=null,paintedTicks=[],revision=0,observer=null,scatterCleanup=null;
+    let selectedPoint=null,hoveredEntry=null,selectedHeat='',lastBadge='';
     const entryByName=new Map();
     const selectionAbort=new AbortController();
     function overlapBadge(point){
@@ -274,8 +289,9 @@
       const locked=point===selectedPoint;
       read.classList.toggle('is-preview',!!point&&!locked);
       read.setAttribute('aria-live',point&&!locked?'off':'polite');
-      if(!point){read.textContent=selectedHeat;return;}
-      read.innerHTML=`<span>${pointRead(point,summary)}${overlapBadge(point)}</span><button class="point-open"${locked?'':' disabled'}>查看日线 ↗</button>`;
+      if(!point){lastBadge='';read.textContent=selectedHeat;return;}
+      lastBadge=overlapBadge(point);
+      read.innerHTML=`<span>${pointRead(point,summary)}${lastBadge}</span><button class="point-open"${locked?'':' disabled'}>查看日线 ↗</button>`;
       if(locked)read.querySelector('.point-open').onclick=()=>options.openStock(point.code);
     }
     function setHoveredPoint(entry,point=null){
@@ -329,14 +345,15 @@
       if(!width||entry.revision===revision||!paintedDomain)return;
       const {canvas}=entry,pw=Math.max(1,Math.round(width*dpr)),ph=Math.round(28*dpr);
       if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph;}
-      const ctx=canvas.getContext('2d');
+      const ctx=entry.ctx||(entry.ctx=canvas.getContext('2d'));
       ctx.setTransform(pw/width,0,0,ph/28,0,0);
-      paintDistribution(ctx,width,28,entry.points,entry.group,pool,paintedDomain,paintedTicks,colors);
+      paintDistribution(ctx,width,28,entry.points,entry.group,pool,paintedDomain,paintedTicks,colors,entry.sortedValues);
       entry.revision=revision;
     }
     function measureDistribution(){
       if(!body.isConnected||!rows)return;
       const axis=rows.querySelector('.dist-axis'),next=axis?.clientWidth||0,ratio=Math.min(window.devicePixelRatio||1,2);
+      rowsHeight=rows.clientHeight;
       // Read layout before drawing; all rows have one shared grid column.
       for(const entry of entries){entry.top=entry.row.offsetTop;entry.bottom=entry.top+entry.row.offsetHeight;}
       if(next!==width||ratio!==dpr){width=next;dpr=ratio;revision++;}
@@ -344,19 +361,24 @@
     }
     function refreshDistribution(){
       frame=0;if(!body.isConnected||s.structureScope!=='industry'||!rows||!width)return;
+      // Read scroll geometry before any DOM mutation to avoid forced synchronous reflow.
+      const scrollTop=rows.scrollTop,viewHeight=rowsHeight||rows.clientHeight;
       const axis=rows.querySelector('.dist-axis');
       if(!paintedDomain||paintedDomain[0]!==domain[0]||paintedDomain[1]!==domain[1]){
         paintedDomain=[...domain];paintedTicks=distributionTicks(paintedDomain);revision++;
+        const isZoomed=zoomed();
+        rows.classList.toggle('is-zoomed',isZoomed);
         const chosen=entryByName.get(selectedPoint?.industry);if(chosen)syncDistributionSelection(chosen,selectedPoint,paintedDomain);
-        if(selectedPoint||hoveredEntry?.hover)renderStructureReadout();
-        const title=rows.querySelector('.structure-columns .sr-dist .structure-col-title'),label='20日个股收益分布（%）'+(zoomed()?' · 缩放中':'');
+        const activePoint=hoveredEntry?.hover||selectedPoint;
+        if(activePoint&&overlapBadge(activePoint)!==lastBadge)renderStructureReadout();
+        const title=rows.querySelector('.structure-columns .sr-dist .structure-col-title'),label='20日个股收益分布（%）'+(isZoomed?' · 缩放中':'');
         if(title.textContent!==label)title.textContent=label;
         // Reuse tick nodes as long as the tick values have not changed.
         const stamp=paintedTicks.join(',');
         if(axis.dataset.tickStamp!==stamp){axis.innerHTML=paintedTicks.map(v=>`<span style="${at(v,domain)}">${num(v,1)}%</span>`).join('');axis.dataset.tickStamp=stamp;}
         else for(let i=0;i<paintedTicks.length;i++)axis.children[i].style.left=distributionX(paintedTicks[i],domain)+'%';
       }
-      const top=rows.scrollTop-96,bottom=rows.scrollTop+rows.clientHeight+96;
+      const top=scrollTop-96,bottom=scrollTop+viewHeight+96;
       // Render visible rows and a small overscan region; scrolled-in rows catch
       // up to the current shared domain on the next frame.
       for(const entry of entries)if(entry.bottom>=top&&entry.top<=bottom)paintEntry(entry);
@@ -384,7 +406,7 @@
       rows=body.querySelector('.structure-rows');if(!rows)return;
       const style=getComputedStyle(host);colors=Object.fromEntries(Object.entries(colorTokens).map(([key,token])=>[key,style.getPropertyValue(token).trim()]));
       entries=[...rows.querySelectorAll('[data-dist-group]')].map(el=>{
-        const name=el.dataset.distGroup,canvas=el.querySelector('canvas'),entry={canvas,marker:el.querySelector('.dist-selected-marker'),hoverMarker:el.querySelector('.dist-hover-marker'),row:el.parentElement,group:groupByName.get(name),points:byGroup.get(name)||[],revision:-1,hover:null};
+        const name=el.dataset.distGroup,canvas=el.querySelector('canvas'),pts=byGroup.get(name)||[],sortedValues=pts.map(p=>p.value).filter(finite).sort((a,b)=>a-b),entry={canvas,ctx:canvas.getContext('2d'),marker:el.querySelector('.dist-selected-marker'),hoverMarker:el.querySelector('.dist-hover-marker'),row:el.parentElement,group:groupByName.get(name),points:pts,sortedValues,revision:-1,hover:null};
         canvas._distributionEntry=entry;gestures.attachWheel(canvas);
         canvas.onpointerenter=canvas.onpointermove=e=>{
           if(e.buttons||e.pointerType==='touch')return;
@@ -397,15 +419,17 @@
         return entry;
       });
       for(const entry of entries)entryByName.set(entry.group.name,entry);
-      gestures.attachWheel(rows.querySelector('.dist-axis'));
+      const axis=rows.querySelector('.dist-axis');
+      gestures.attachWheel(axis);
+      axis.onblur=()=>axis.classList.remove('pointer-focused');
       rows.addEventListener('scroll',requestPaint,{passive:true});
       observer=new ResizeObserver(measureDistribution);observer.observe(rows);
       paintedDomain=null;revision++;measureDistribution();
     }
     function disposeDistribution(){
       scatterCleanup?.();scatterCleanup=null;gestures.cancel();if(frame){cancelAnimationFrame(frame);frame=0;}
-      observer?.disconnect();observer=null;rows=null;entries=[];entryByName.clear();paintedDomain=null;
-      hoveredEntry=null;selectedHeat='';
+      observer?.disconnect();observer=null;rows=null;rowsHeight=0;entries=[];entryByName.clear();paintedDomain=null;
+      hoveredEntry=null;selectedHeat='';lastBadge='';
     }
     function draw(){
       const scroll=body.querySelector('.structure-rows')?.scrollTop||0;disposeDistribution();body.dataset.mobileMode=s.structureMobile;
@@ -426,7 +450,7 @@
           <span class="sr-dist dist-legend"><span><i class="legend-point"></i>个股</span><span><i class="legend-range"></i>中间约80%</span><span><i class="legend-median"></i>中位数</span><span><i class="legend-diamond"></i>行业收益</span><span><i class="legend-market"></i>股票池收益</span><span><i class="legend-zero"></i>零收益</span></span>
           <details class="structure-method"><summary>统计口径</summary><div>5日超额为行业与股票池5日收益之差（百分点）；颜色饱和于 ±18。P10–P90 为第10至90百分位（中间约80%的成分股收益范围）。个股20日累计收益须有21个连续有效收盘价；行业收益仅对同一窗口内这些有效成分股每日等权、逐日复利，无有效样本则留空。股票池参考线、5日超额、20日领先天数仍按每日有效样本计算。上涨占比为正收益家数 / 有效家数。点行业深入、点个股查值；顶部选择观察日。成分分布：普通滚轮上下翻行，Ctrl + 滚轮或双指横向缩放，横向拖动平移，双击复原。20日领先天数统计行业日收益超过股票池日收益的天数；20日超额为同样本行业收益与股票池20日收益之差；各排序均基于当前观察日。</div></details>
         </div>
-        <div class="structure-rows" data-mobile-mode="${esc(s.structureMobile)}"><div class="structure-row structure-columns"><span>行业</span><div class="sr-heat"><div class="structure-col-title">5日超额收益（百分点）</div>${heatAxis(summary.dates)}</div><div class="sr-dist"><div class="structure-col-title">20日个股收益分布（%）${zoomed()?' · 缩放中':''}</div>
+        <div class="structure-rows${zoomed()?' is-zoomed':''}" data-mobile-mode="${esc(s.structureMobile)}"><div class="structure-row structure-columns"><span>行业</span><div class="sr-heat"><div class="structure-col-title">5日超额收益（百分点）</div>${heatAxis(summary.dates)}</div><div class="sr-dist"><div class="structure-col-title">20日个股收益分布（%）${zoomed()?' · 缩放中':''}</div>
           <span class="dist-wheel-hint" aria-hidden="true"><span class="dist-wheel-scroll">滚轮滚动列表</span><span class="dist-wheel-zoom">Ctrl + 滚轮缩放</span></span>
           ${distributionAxis(domain)}</div><span>20日上涨占比</span></div>${groups.map(g=>{
           return `<div class="structure-row"><button class="structure-name" data-group="${esc(g.name)}" title="${esc(g.name)} · 20日领先 ${wins(g.wins.at(-1))} 天 · 5日超额 ${finite(g.excess5.at(-1))?num(g.excess5.at(-1))+' 个百分点':'—'} · 20日超额 ${finite(diff(g.sector.at(-1),pool))?num(diff(g.sector.at(-1),pool))+' 个百分点':'—'} · 行业 ${pct(g.sector.at(-1))}">${esc(g.name)}</button><div class="sr-heat"><canvas class="structure-heat" data-heat-group="${esc(g.name)}" aria-label="5日超额历史"></canvas></div><div class="sr-dist" data-dist-group="${esc(g.name)}">${distribution(g)}</div><span class="structure-up" title="近20日正收益家数 / 有效家数">${g.count.at(-1)?num(100*g.up.at(-1)/g.count.at(-1),1)+'%':'—'} <small>(${g.up.at(-1)}/${g.count.at(-1)})</small></span></div>`;
@@ -698,5 +722,5 @@
     host.querySelector('[data-pair-results]').innerHTML=`<p>日收益相关 <b>${num(raw.value,3)}</b>（${raw.n} 对）　减去股票池后 <b>${num(net.value,3)}</b>（${net.n} 对）</p><svg class="lag-plot" viewBox="0 0 550 120" aria-label="相对日收益滞后相关，从负5到正5个交易日"><path class="dist-zero" d="M10,52H540"/>${bars.map((p,i)=>`<g><title>${i-5}日：${num(p.value,3)}，${p.n} 对</title>${finite(p.value)?`<rect x="${18+i*48}" y="${52-Math.max(0,p.value)*42}" width="21" height="${Math.max(1,Math.abs(p.value)*42)}" fill="var(--plot-blue)"/>`:''}<text x="${28+i*48}" y="112" text-anchor="middle">${i-5}</text></g>`).join('')}</svg><p class="structure-legend">共同有效交易日 · 滞后为正表示 A 先于 B。图示样本相关；没有做显著性或预测检验。</p>`;
     for(const [key,field] of [['a','pairA'],['b','pairB']])host.querySelector('[data-'+key+']').onchange=e=>{s[field]=e.target.value;persist();linkage(host,market,s,persist);};
   }
-  root.AtlasResearch={market,industry,linkage,distributionX,distributionTicks,distributionView,validDistributionDomain,distributionRank,bindDistributionGestures,distributionHit,distributionCluster,distributionOverlapCenters,scatterCluster,scatterOverlapCenters,resolveClusterHover,resolveClusterTap,paintDistribution,syncDistributionSelection,scatterRange,scatterLabels,scatterReferenceLayout};
+  root.AtlasResearch={market,industry,linkage,distributionX,distributionTicks,distributionAxis,distributionView,distributionPan,validDistributionDomain,distributionRank,bindDistributionGestures,distributionHit,distributionCluster,distributionOverlapCenters,scatterCluster,scatterOverlapCenters,resolveClusterHover,resolveClusterTap,paintDistribution,syncDistributionSelection,scatterRange,scatterLabels,scatterReferenceLayout};
 })(globalThis);

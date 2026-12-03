@@ -247,13 +247,37 @@ test('two nearby taps reset without committing either single tap',()=>{
 
 
 test('distribution gestures use a common bounded horizontal viewport',()=>{
+ delete require.cache[require.resolve('../../resources/market-atlas/research-ui.js')];
  require('../../resources/market-atlas/research-ui.js');
- const {distributionView,validDistributionDomain,distributionRank}=globalThis.AtlasResearch,full=[-60,120];
+ const {distributionAxis,distributionView,distributionPan,validDistributionDomain,distributionRank,bindDistributionGestures}=globalThis.AtlasResearch,full=[-60,120];
+ assert.doesNotMatch(distributionAxis(full),/\btitle=/,'Axis header must not render a native browser tooltip');
  assert.deepEqual(distributionView(full,full,2,.5),[-15,75]);
  assert.ok(distributionView([-15,75],full,1,.5,.7).every((v,i)=>Math.abs(v-[-33,57][i])<1e-9));
  assert.deepEqual(distributionView([-15,75],full,1,.5,2),[-60,30]);
  assert.deepEqual(distributionView([-15,75],full,0),full);
  assert.deepEqual(distributionView([-15,75],full,.1),full);
+ assert.deepEqual(distributionPan(full,full,-.2),full,'Unzoomed viewport stays locked on horizontal drag');
+ assert.deepEqual(distributionPan([-15,75],full,-.2),[3,93]);
+ assert.deepEqual(distributionPan([-15,75],full,.8),[-60,30],'Dragging past boundary clamps cleanly');
+ assert.deepEqual(distributionPan([-60,30],full,-.1),[-51,39],'Reversing direction after hitting boundary responds immediately without dead travel');
+ {
+  let current=[-15,75];
+  const axisEl={classList:{added:[],removed:[],add(c){this.added.push(c);},remove(c){this.removed.push(c);}},getBoundingClientRect:()=>({left:100,top:0,width:200,height:18}),closest:s=>s.includes('.dist-axis')?axisEl:null};
+  const body={isConnected:true,classList:{set:new Set(),add(c){this.set.add(c);},remove(c){this.set.delete(c);}},setPointerCapture(){},hasPointerCapture:()=>true,releasePointerCapture(){}};
+  bindDistributionGestures(body,{getView:()=>current,full,setView:v=>{current=v;},onPoint(){}});
+  body.onpointerdown({button:0,pointerId:1,pointerType:'mouse',clientX:120,clientY:10,target:axisEl});
+  assert.deepEqual(axisEl.classList.added,['pointer-focused']);
+  // Drag well past the left edge of the 200px column (clientX=120 -> 20 -> -80), then reverse by 20px (-60)
+  body.onpointermove({pointerId:1,clientX:20,clientY:10});
+  const outsideLeft=current[0];assert.ok(outsideLeft>-15);
+  body.onpointermove({pointerId:1,clientX:-80,clientY:10});
+  assert.ok(current[0]>outsideLeft,'Panning continues smoothly even after pointer leaves column bounds');
+  const beforeReverse=[...current];
+  body.onpointermove({pointerId:1,clientX:-60,clientY:10});
+  assert.ok(current[0]<beforeReverse[0],'Reversing outside column bounds responds on the very first move');
+  body.onpointerup({pointerId:1,clientX:-60,clientY:10});
+  assert.equal(body.classList.set.has('dist-dragging'),false);
+ }
  assert.deepEqual(validDistributionDomain([-15,75],full),[-15,75]);
  assert.deepEqual(validDistributionDomain([-60-1e-9,30],full),[-60,30]);
  assert.deepEqual(validDistributionDomain(null,full),full);
