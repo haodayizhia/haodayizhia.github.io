@@ -290,6 +290,27 @@ test('distribution point hit testing uses exact shared coordinate mapping',()=>{
  assert.equal(distributionHit(points,[-20,40],300,299,17),null);
  assert.equal(distributionHit(points,[10,30],300,150,17)?.i,2);
 });
+test('overlapping points show an isolated outer ring and cycle cleanly on repeated taps',()=>{
+ delete require.cache[require.resolve('../../resources/market-atlas/research-ui.js')];
+ require('../../resources/market-atlas/research-ui.js');
+ const {distributionHit,distributionCluster,distributionOverlapCenters,scatterCluster,scatterOverlapCenters,resolveClusterHover,resolveClusterTap}=globalThis.AtlasResearch;
+ const a={i:1,code:'000988.SZ',value:21.9516},b={i:2,code:'603666.SH',value:21.9503},c={i:3,code:'603283.SH',value:20.97};
+ const pts=[a,b,c],dom=[20,25],w=450;
+ const hit=distributionHit(pts,dom,w,175.5,17);
+ const cluster=distributionCluster(pts,dom,w,hit);
+ assert.deepEqual(cluster.map(p=>p.code),['000988.SZ','603666.SH']);
+ assert.equal(resolveClusterTap(cluster,hit,'').code,'603666.SH');
+ assert.equal(resolveClusterTap(cluster,hit,'603666.SH').code,'000988.SZ');
+ assert.equal(resolveClusterTap(cluster,hit,'000988.SZ').code,'603666.SH');
+ assert.equal(resolveClusterHover(cluster,hit,'000988.SZ').code,'000988.SZ');
+ assert.equal(resolveClusterHover(cluster,hit,'603283.SH').code,'603666.SH');
+ assert.equal(distributionOverlapCenters(pts,dom,w).length,1);
+ assert.equal(distributionOverlapCenters([a,b,{i:4,code:'X',value:22.0}],dom,w).length,0,'Dense adjacent points must not draw cluttered rings');
+ const painted=[{p:a,x:200,y:80},{p:b,x:200.1,y:80.2},{p:c,x:240,y:95}];
+ assert.deepEqual(scatterCluster(painted,painted[1]).map(p=>p.code),['000988.SZ','603666.SH']);
+ assert.equal(scatterOverlapCenters(painted).length,1);
+ assert.equal(scatterOverlapCenters([...painted,{p:{code:'Y'},x:205,y:80}]).length,0);
+});
 
 test('scatter zoom and pan retain valid data bounds',()=>{
  require('../../resources/market-atlas/research-ui.js');

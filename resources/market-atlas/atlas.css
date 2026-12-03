@@ -206,8 +206,8 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 @media(pointer:coarse){.atlas-app .structure-selection > .point-open{min-height:40px}}
 .dist-wheel-hint{display:none}
 @media(hover:hover) and (pointer:fine){
-  .structure-rows{--dist-wheel-tint:12%}
-  :root[data-theme=dark] .structure-rows{--dist-wheel-tint:17%}
+  .structure-rows{--dist-wheel-tint:7%}
+  :root[data-theme=dark] .structure-rows{--dist-wheel-tint:6%}
   .structure-rows :is(.dist-plot,.dist-axis):hover{background:color-mix(in srgb,var(--plot-blue) var(--dist-wheel-tint),transparent)}
 }
 @media(min-width:701px) and (hover:hover) and (pointer:fine){
@@ -274,6 +274,8 @@ body.page-atlas,.page-atlas .site-header,.page-atlas .site-footer{transition:non
 .dist-hover-marker,.dist-selected-marker{position:absolute;top:17px;z-index:1;box-sizing:border-box;width:6px;height:6px;transform:translate(-50%,-50%);border-radius:50%;background:var(--plot-gold);border:1px solid var(--ink);pointer-events:none}
 .dist-selected-marker{z-index:2;outline:2px solid var(--plot-blue);outline-offset:2px;box-shadow:0 0 0 2px var(--bg)}
 .atlas-app .dist-row-selected .structure-name{color:var(--plot-blue);font-weight:650}
+.point-plot circle.point-overlap-ring{fill:none;stroke:var(--plot-blue);stroke-width:1;opacity:.52;pointer-events:none}
+.overlap-note{color:var(--muted);font-weight:400}
 
 /* Relative-return chart: actual curves above, supporting cumulative returns below. */
 #stockRelative .readout-primary{grid-template-columns:minmax(0,1fr);gap:6px}

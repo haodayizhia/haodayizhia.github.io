@@ -168,6 +168,11 @@
       const a=Math.max(lo,domain[0]),b=Math.min(hi,domain[1]);
       if(a<b){const x=X(a),w=X(b)-x;ctx.beginPath();ctx.roundRect(x,15,w,4,Math.min(2,w/2));ctx.fill();}
     }
+    const ringCenters=distributionOverlapCenters(points,domain,width);
+    if(ringCenters.length){
+      ctx.strokeStyle=colors.slate;ctx.lineWidth=1;ctx.globalAlpha=.52;
+      for(const cx of ringCenters){ctx.beginPath();ctx.arc(cx,17,4.3,0,Math.PI*2);ctx.stroke();}
+    }
     ctx.fillStyle=colors.slate;ctx.globalAlpha=.8;
     // Fill each circle separately, preserving the original opacity for overlaps.
     for(const p of points)if(within(p.value,domain)){ctx.beginPath();ctx.arc(X(p.value),17,2.2,0,Math.PI*2);ctx.fill();}
@@ -184,6 +189,51 @@
     let result=null,best=radius;
     for(const p of points){if(!within(p.value,domain))continue;const d=Math.abs(distributionX(p.value,domain)*width/100-x);if(d<=best){best=d;result=p;}}
     return result;
+  }
+  function resolveClusterHover(cluster,hit,selectedCode){
+    if(!hit)return null;
+    return (selectedCode&&cluster.find(p=>p.code===selectedCode))||hit;
+  }
+  function resolveClusterTap(cluster,hit,selectedCode){
+    if(!hit)return null;
+    const index=selectedCode?cluster.findIndex(p=>p.code===selectedCode):-1;
+    return index>=0&&cluster.length>1?cluster[(index+1)%cluster.length]:hit;
+  }
+  function distributionCluster(points,domain,width,hit,tol=3){
+    if(!hit||!width)return hit?[hit]:[];
+    const hx=distributionX(hit.value,domain)*width/100;
+    return points.filter(p=>within(p.value,domain)&&Math.abs(distributionX(p.value,domain)*width/100-hx)<=tol);
+  }
+  function distributionOverlapCenters(points,domain,width,tol=2.2,clearance=5.5){
+    if(!width)return [];
+    const xs=[];
+    for(const p of points)if(within(p.value,domain))xs.push(distributionX(p.value,domain)*width/100);
+    xs.sort((a,b)=>a-b);
+    const centers=[];
+    for(let i=0;i<xs.length;){
+      let j=i+1;
+      while(j<xs.length&&xs[j]-xs[i]<=tol)j++;
+      if(j-i>1&&(i===0||xs[i]-xs[i-1]>clearance)&&(j===xs.length||xs[j]-xs[j-1]>clearance))centers.push((xs[i]+xs[j-1])/2);
+      i=j;
+    }
+    return centers;
+  }
+  function scatterCluster(painted,hit,tol=3.5){
+    if(!hit)return [];
+    return painted.filter(d=>Math.hypot(d.x-hit.x,d.y-hit.y)<=tol).map(d=>d.p);
+  }
+  function scatterOverlapCenters(painted,tol=3,clearance=8){
+    if(painted.length>256)return [];
+    const used=new Uint8Array(painted.length),centers=[];
+    for(let i=0;i<painted.length;i++){
+      if(used[i])continue;
+      const group=[i];used[i]=1;
+      for(let j=i+1;j<painted.length;j++)if(!used[j]&&Math.hypot(painted[j].x-painted[i].x,painted[j].y-painted[i].y)<=tol){used[j]=1;group.push(j);}
+      if(group.length<2)continue;
+      const cx=group.reduce((s,k)=>s+painted[k].x,0)/group.length,cy=group.reduce((s,k)=>s+painted[k].y,0)/group.length;
+      if(painted.every((d,k)=>group.includes(k)||Math.hypot(d.x-cx,d.y-cy)>=clearance))centers.push({x:cx,y:cy});
+    }
+    return centers;
   }
   function paintHeat(canvas,values,colors){
     canvas.width=values.length;canvas.height=1;
@@ -212,6 +262,12 @@
     let selectedPoint=null,hoveredEntry=null,selectedHeat='';
     const entryByName=new Map();
     const selectionAbort=new AbortController();
+    function overlapBadge(point){
+      const entry=point&&entryByName.get(point.industry),activeDomain=paintedDomain||domain;
+      if(!entry||!width||!activeDomain)return '';
+      const cluster=distributionCluster(entry.points,activeDomain,width,point);
+      return cluster.length>1?`　<span class="overlap-note">${cluster.indexOf(point)+1}/${cluster.length} · 再点切换</span>`:'';
+    }
     function renderStructureReadout(){
       const read=body.querySelector('.structure-selection');if(!read)return;
       const point=hoveredEntry?.hover||selectedPoint;
@@ -219,7 +275,7 @@
       read.classList.toggle('is-preview',!!point&&!locked);
       read.setAttribute('aria-live',point&&!locked?'off':'polite');
       if(!point){read.textContent=selectedHeat;return;}
-      read.innerHTML=`<span>${pointRead(point,summary)}</span><button class="point-open"${locked?'':' disabled'}>查看日线 ↗</button>`;
+      read.innerHTML=`<span>${pointRead(point,summary)}${overlapBadge(point)}</span><button class="point-open"${locked?'':' disabled'}>查看日线 ↗</button>`;
       if(locked)read.querySelector('.point-open').onclick=()=>options.openStock(point.code);
     }
     function setHoveredPoint(entry,point=null){
@@ -292,6 +348,7 @@
       if(!paintedDomain||paintedDomain[0]!==domain[0]||paintedDomain[1]!==domain[1]){
         paintedDomain=[...domain];paintedTicks=distributionTicks(paintedDomain);revision++;
         const chosen=entryByName.get(selectedPoint?.industry);if(chosen)syncDistributionSelection(chosen,selectedPoint,paintedDomain);
+        if(selectedPoint||hoveredEntry?.hover)renderStructureReadout();
         const title=rows.querySelector('.structure-columns .sr-dist .structure-col-title'),label='20日个股收益分布（%）'+(zoomed()?' · 缩放中':'');
         if(title.textContent!==label)title.textContent=label;
         // Reuse tick nodes as long as the tick values have not changed.
@@ -317,7 +374,12 @@
       persist();
       if(setHoveredPoint(null))renderStructureReadout();
       requestPaint();
-    },pointAt:(target,p,type)=>locate(target,p,type)?.i,onPoint:id=>selectPoint(pointById.get(String(id)),true)});
+    },pointAt:(target,p,type)=>locate(target,p,type)?.i,onPoint:id=>{
+      const hit=pointById.get(String(id));if(!hit)return;
+      const entry=entryByName.get(hit.industry);
+      const cluster=entry&&paintedDomain?distributionCluster(entry.points,paintedDomain,width,hit):[hit];
+      selectPoint(resolveClusterTap(cluster,hit,selectedPoint?.industry===hit.industry?selectedPoint.code:''),true);
+    }});
     function setupDistribution(){
       rows=body.querySelector('.structure-rows');if(!rows)return;
       const style=getComputedStyle(host);colors=Object.fromEntries(Object.entries(colorTokens).map(([key,token])=>[key,style.getPropertyValue(token).trim()]));
@@ -326,7 +388,9 @@
         canvas._distributionEntry=entry;gestures.attachWheel(canvas);
         canvas.onpointerenter=canvas.onpointermove=e=>{
           if(e.buttons||e.pointerType==='touch')return;
-          const p=locate(canvas,{x:e.clientX,y:e.clientY},e.pointerType);
+          const hit=locate(canvas,{x:e.clientX,y:e.clientY},e.pointerType);
+          const cluster=hit?distributionCluster(entry.points,paintedDomain,canvas.clientWidth||width,hit):[];
+          const p=resolveClusterHover(cluster,hit,selectedPoint?.industry===entry.group.name?selectedPoint.code:'');
           if(setHoveredPoint(entry,p))renderStructureReadout();
         };
         canvas.onpointerleave=()=>{if(hoveredEntry===entry&&setHoveredPoint(null))renderStructureReadout();};
@@ -445,11 +509,15 @@
     const pointMap=new Map(points.map(p=>[p.code,p]));
     const isZoomed=()=>view.some((v,i)=>v!==base[i]);
     function read(p){
-      if(p===lastRead&&detail.firstChild)return;lastRead=p;
-      if(!p){detail.textContent=points.length?'有效收益 '+points.length+' 只，可比较领先天数 '+rows.length+' 只。悬停查值，单击固定；重合点可通过股票选择框查看。':'当前观察日没有完整20日收益。';return;}
+      const item=p&&painted.find(d=>d.p===p);
+      const cluster=item?scatterCluster(painted,item):[];
+      const badge=cluster.length>1?`${cluster.indexOf(p)+1}/${cluster.length} · 再点切换`:'';
+      const key=p?p.code+'|'+badge:'';
+      if(key===lastRead&&detail.firstChild)return;lastRead=key;
+      if(!p){detail.textContent=points.length?'有效收益 '+points.length+' 只，可比较领先天数 '+rows.length+' 只。悬停查值，单击固定；重合点可再次点击切换或通过选择框查看。':'当前观察日没有完整20日收益。';return;}
       const industry=data.summary.groups.find(v=>v.name===p.industry)?.sector.at(-1);
       const metrics=[['20日收益',pct(p.value)],['行业收益',pct(industry)],['股票池收益',pct(market)],['跑赢行业',wins(p.groupWins)+' 天'],['跑赢股票池',wins(p.marketWins)+' 天']];
-      detail.innerHTML=`<div class="point-identity"><b>${esc(p.name)} · ${esc(p.code)}</b><span>${esc(p.industry)}</span><button class="point-open">查看日线 ↗</button></div><div class="point-metrics">${metrics.map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
+      detail.innerHTML=`<div class="point-identity"><b>${esc(p.name)} · ${esc(p.code)}</b><span>${esc(p.industry)}</span>${badge?`<span class="overlap-note">${badge}</span>`:''}<button class="point-open">查看日线 ↗</button></div><div class="point-metrics">${metrics.map(([label,value])=>`<div><span>${label}</span><strong>${value}</strong></div>`).join('')}</div>`;
       detail.querySelector('button').onclick=()=>openStock(p.code);
     }
     function highlight(){
@@ -501,13 +569,14 @@
       const refs=referenceSpecs.filter(r=>r.v>=yl&&r.v<=yr).map(r=>({...r,y:Y(r.v)}));
       const labels=scatterLabels(refs,g.top+9,g.bottom-9,18);
       painted=rows.filter(visible).map(p=>({p,x:X(p.groupWins),y:Y(p.value)}));
+      const overlapRings=scatterOverlapCenters(painted);
       svg.innerHTML=`<defs><clipPath id="${clip}"><rect x="${g.left-5}" y="${g.top-5}" width="${g.width+10}" height="${g.height+10}"/></clipPath></defs>
         <text class="axis-unit" x="${g.left}" y="13">20日累计收益率</text>
         ${yt.map(v=>`<path class="grid-line" d="M${g.left},${Y(v)}H${g.right}"/><text class="axis-label" x="${g.left-7}" y="${Y(v)+4}" text-anchor="end">${axisNum(v)}%</text>`).join('')}
         ${xt.map(v=>`<text class="axis-label" x="${X(v)}" y="${g.bottom+18}" text-anchor="${v===xl?'start':v===xr?'end':'middle'}">${v*5}%</text>`).join('')}
         <text class="axis-label" x="${(g.left+g.right)/2}" y="${H-7}" text-anchor="middle">20日内跑赢本行业的天数占比</text>
         ${refs.map(r=>`<line x1="${g.left}" x2="${g.right}" y1="${r.y}" y2="${r.y}" class="${r.cls}"/>`).join('')}
-        <g clip-path="url(#${clip})">${rasterDots?'':painted.map(({p,x,y})=>`<circle cx="${x}" cy="${y}" r="3.2" data-dot="${p.i}"/>`).join('')}<g class="point-highlight-layer" pointer-events="none"></g></g>
+        <g clip-path="url(#${clip})">${overlapRings.map(({x,y})=>`<circle cx="${x}" cy="${y}" r="5.6" class="point-overlap-ring"/>`).join('')}${rasterDots?'':painted.map(({p,x,y})=>`<circle cx="${x}" cy="${y}" r="3.2" data-dot="${p.i}"/>`).join('')}<g class="point-highlight-layer" pointer-events="none"></g></g>
         ${labels.map(r=>`<g class="point-reference" style="color:${r.color}"><path d="M${g.right},${r.y}H${referenceLayout.leaderStart}L${referenceLayout.leaderBend},${r.labelY}H${referenceLayout.leaderEnd}" fill="none" stroke="currentColor"/><text x="${referenceLayout.labelX}" y="${r.labelY}" dominant-baseline="central" text-anchor="start">${esc(r.label)}</text></g>`).join('')}
         <rect class="brush-box" width="0" height="0"/>`;
       paintDots();
@@ -522,8 +591,10 @@
       return found;
     }
     function inspect(p){
-      const hit=nearest(p)?.p||null;if(hit===hover)return;hover=hit;
-      surface.style.cursor=hit?'pointer':'';highlight();
+      const hit=nearest(p);
+      const next=hit?resolveClusterHover(scatterCluster(painted,hit),hit.p,s.structurePoint):null;
+      if(next===hover)return;hover=next;
+      surface.style.cursor=next?'pointer':'';highlight();
     }
     function dismiss(keep=false){
       hover=null;surface.style.cursor='';
@@ -532,8 +603,9 @@
     function pick(p,type){
       const hit=nearest(p,type==='touch'?18:12);if(!hit){dismiss(false);return;}
       const previous=s.structurePoint,previousChoices=[...choices];
+      const chosen=resolveClusterTap(scatterCluster(painted,hit),hit.p,previous);
       const near=painted.filter(d=>Math.hypot(d.x-hit.x,d.y-hit.y)<=7).map(d=>d.p);
-      fill(near.length>1?near:null);select(hit.p.code);
+      fill(near.length>1?near:null);select(chosen.code);
       return ()=>{fill(previousChoices);select(previous);};
     }
     function begin(p,shift){if(!g)return;drag={view:[...view],anchor:fractions(p),start:local(p),shift};hover=null;}
@@ -626,5 +698,5 @@
     host.querySelector('[data-pair-results]').innerHTML=`<p>日收益相关 <b>${num(raw.value,3)}</b>（${raw.n} 对）　减去股票池后 <b>${num(net.value,3)}</b>（${net.n} 对）</p><svg class="lag-plot" viewBox="0 0 550 120" aria-label="相对日收益滞后相关，从负5到正5个交易日"><path class="dist-zero" d="M10,52H540"/>${bars.map((p,i)=>`<g><title>${i-5}日：${num(p.value,3)}，${p.n} 对</title>${finite(p.value)?`<rect x="${18+i*48}" y="${52-Math.max(0,p.value)*42}" width="21" height="${Math.max(1,Math.abs(p.value)*42)}" fill="var(--plot-blue)"/>`:''}<text x="${28+i*48}" y="112" text-anchor="middle">${i-5}</text></g>`).join('')}</svg><p class="structure-legend">共同有效交易日 · 滞后为正表示 A 先于 B。图示样本相关；没有做显著性或预测检验。</p>`;
     for(const [key,field] of [['a','pairA'],['b','pairB']])host.querySelector('[data-'+key+']').onchange=e=>{s[field]=e.target.value;persist();linkage(host,market,s,persist);};
   }
-  root.AtlasResearch={market,industry,linkage,distributionX,distributionTicks,distributionView,validDistributionDomain,distributionRank,bindDistributionGestures,distributionHit,paintDistribution,syncDistributionSelection,scatterRange,scatterLabels,scatterReferenceLayout};
+  root.AtlasResearch={market,industry,linkage,distributionX,distributionTicks,distributionView,validDistributionDomain,distributionRank,bindDistributionGestures,distributionHit,distributionCluster,distributionOverlapCenters,scatterCluster,scatterOverlapCenters,resolveClusterHover,resolveClusterTap,paintDistribution,syncDistributionSelection,scatterRange,scatterLabels,scatterReferenceLayout};
 })(globalThis);
