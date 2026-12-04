@@ -128,17 +128,17 @@ try{for(const width of [390,1440,320]){
   assert.ok(await evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return !c.inspectionActive&&!c.pinned&&!c.focus;}),'Opening a stock chart should not carry heatmap focus');assert.equal(await evaluate(()=>AtlasWorkspace.state.stock.dates[AtlasWorkspace.state.cursor]),heatBefore.date);
   assert.equal(await page.locator('#stockSpan').count(),0,'Redundant stock date presets must be absent');
   const quote=page.locator('#stockPriceChart .chart-readout');
-  assert.deepEqual(await quote.locator('.readout-primary [data-stock-metric]').evaluateAll(els=>els.map(el=>el.dataset.stockMetric)),['开盘','最高','最低','收盘','涨跌','距今涨幅']);
+  const primaryNames=await quote.locator('.readout-primary [data-stock-metric]').evaluateAll(els=>els.map(el=>el.dataset.stockMetric));
+  assert.deepEqual(primaryNames.slice(0,6),['开盘','最高','最低','收盘','涨跌','距今涨幅']);
+  assert.ok(['成交量','成交额'].includes(primaryNames[6]),'Volume or amount must sit beside return metrics');
   assert.equal(await page.locator('#afterwards').count(),0,'Return to latest must not require a toggle');
   const latestReturn=await evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return {actual:c.getRows().find(r=>r.name==='距今涨幅').value,expected:AtlasCharts.returnToLatest(c.stock.close[c.index],c.latestClose),latestDate:c.latestDate,dataDate:AtlasWorkspace.state.meta.dates.at(-1)};});
   assert.equal(latestReturn.latestDate,latestReturn.dataDate);assert.equal(latestReturn.actual,latestReturn.expected);
-  if(width<=760)await quote.locator('.readout-toggle').click();
-  else assert.equal(await quote.locator('.readout-all').isVisible(),true,'Desktop Plan A stock readout must display volume and MA curves inline without a toggle');
-  assert.equal(await quote.locator('.readout-all [data-stock-metric]').count(),4);
-  assert.deepEqual(await quote.locator('.readout-all [data-stock-metric]').evaluateAll(els=>els.map(el=>el.dataset.stockMetric)).then(names=>names.slice(1)),['MA5','MA10','MA20']);
+  assert.equal(await quote.locator('.readout-all').isVisible(),true,'Stock MA strip must be visible inline on both desktop and mobile');
+  assert.equal(await quote.locator('.readout-toggle').isVisible(),false,'Stock readout should not require an expand toggle');
+  assert.deepEqual(await quote.locator('.readout-all [data-stock-metric]').evaluateAll(els=>els.map(el=>el.dataset.stockMetric)),['MA5','MA10','MA20']);
   assert.equal(await quote.locator('.readout-all .stock-readout-swatch').count(),3,'MA5/MA10/MA20 must render matching curve color swatches');
-  if(width<=760)await quote.locator('.readout-toggle').click();
-  assert.ok(await quote.locator('.readout-primary').evaluate(el=>[...el.querySelectorAll('.stock-readout-cell')].every(cell=>{const a=cell.getBoundingClientRect(),v=cell.querySelector('strong').getBoundingClientRect();return v.right<=a.right+1;})),'Quote metrics must fit their own columns');
+  assert.ok(await quote.evaluate(el=>[...el.querySelectorAll('.stock-readout-cell')].every(cell=>{const a=cell.getBoundingClientRect(),v=cell.querySelector('strong').getBoundingClientRect();return v.right<=a.right+1;})),'Quote and MA metrics must fit their own columns');
   if(width>760){
    const stockDay=await evaluate(()=>{const c=AtlasWorkspace.state.charts[0],r=c.surface.getBoundingClientRect(),i=Math.max(0,c.dates.length-6);return{i,x:r.left+c.X(i),y:r.top+c.g.top+20,otherX:r.left+c.X(Math.max(0,i-4))};});
    await page.mouse.click(stockDay.x,stockDay.y);
@@ -150,6 +150,18 @@ try{for(const width of [390,1440,320]){
    await page.mouse.click(stockDay.x,stockDay.y);
    assert.equal(await evaluate(()=>AtlasWorkspace.state.charts[0].pinned),null,'Clicking the same pinned stock day again must unpin');
    assert.equal(await evaluate(()=>AtlasWorkspace.state.charts[0].index),await evaluate(()=>AtlasWorkspace.state.charts[0].dates.length-1));
+  }else{
+   await page.locator('#stockPriceChart .chart-canvas').scrollIntoViewIfNeeded();
+   const stockDay=await evaluate(()=>{const c=AtlasWorkspace.state.charts[0],r=c.surface.getBoundingClientRect(),i=Math.max(0,c.dates.length-6),j=Math.max(0,i-6);return{i,j,x:r.left+c.X(i),y:r.top+c.g.top+40,otherX:r.left+c.X(j),last:c.dates.length-1};});
+   await touch('touchStart',[{x:stockDay.x,y:stockDay.y}]);await touch('touchEnd',[]);
+   assert.equal(await evaluate(()=>AtlasWorkspace.state.charts[0].pinned),'price','Tapping a stock day must pin it');
+   assert.equal(await evaluate(()=>AtlasWorkspace.state.charts[0].index),stockDay.i);
+   await touch('touchStart',[{x:stockDay.x,y:stockDay.y}]);await page.waitForTimeout(260);
+   await touch('touchMove',[{x:stockDay.otherX,y:stockDay.y}]);await touch('touchEnd',[]);
+   assert.equal(await evaluate(()=>AtlasWorkspace.state.charts[0].index),stockDay.j,'Long-press sliding must still scrub dates even after pinning a stock day');
+   await page.locator('.atlas-drill-path').tap();
+   assert.equal(await evaluate(()=>AtlasWorkspace.state.charts[0].pinned),null,'Tapping outside must unpin stock chart');
+   assert.equal(await evaluate(()=>AtlasWorkspace.state.charts[0].index),stockDay.last);
   }
   assert.deepEqual(await evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return c.view;}),
     await evaluate(()=>{const c=AtlasWorkspace.state.charts[0];return[0,c.dates.length-1];}),

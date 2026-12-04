@@ -40,7 +40,7 @@
     close(){if(this.dialog?.open)this.dialog.close();this.restore();}
   };
   // Unlike comparison curves, stock metrics have distinct units and semantic order.
-  const stockPriceNames=['开盘','最高','最低','收盘'],stockChangeNames=['涨跌','距今涨幅'];
+  const stockPriceNames=['开盘','最高','最低','收盘'],stockChangeNames=['涨跌','距今涨幅','成交量','成交额'];
   function stockReadoutGroups(rows){
     const select=names=>names.map(name=>rows.find(r=>r.name===name)).filter(Boolean);
     const prices=select(stockPriceNames),changes=select(stockChangeNames);
@@ -269,7 +269,7 @@
         if(e.touches.length!==1)return;
         const p=point(e.touches[0]);this.touch={...p,last:p,moved:false,long:false,start:performance.now()};handlers.start?.(p,false);
         if(handlers.touchInspect)handlers.inspect?.(p);
-        this.timer=setTimeout(()=>{if(!this.touch||this.touch.moved)return;this.touch.long=true;surface.classList.add('press-inspecting');handlers.inspect?.(this.touch.last);},380);
+        this.timer=setTimeout(()=>{if(!this.touch||this.touch.moved)return;this.touch.long=true;surface.classList.add('press-inspecting');handlers.inspect?.(this.touch.last,{longPress:true});},220);
       },{passive:false});
       on('touchmove',e=>{
         if(!this.touch)return;
@@ -279,9 +279,9 @@
         }
         if(e.touches.length!==1||this.touch.pinch)return;
         const p=point(e.touches[0]),dx=p.x-this.touch.x,dy=p.y-this.touch.y;this.touch.last=p;
-        if(this.touch.long){e.preventDefault();handlers.inspect?.(p);return;}
+        if(this.touch.long){if(e.cancelable)e.preventDefault();handlers.inspect?.(p,{longPress:true});return;}
         if(handlers.scrub){e.preventDefault();this.touch.moved=true;this.clearTimer();drag(p,this.touch);return;}
-        if(Math.hypot(dx,dy)>8){this.touch.moved=true;this.clearTimer();}
+        if(Math.hypot(dx,dy)>12){this.touch.moved=true;this.clearTimer();}
         if(this.touch.moved&&touchPanAllowed(dx,dy,handlers.canPan?.(),handlers.canPanY?.())) {
           if(e.cancelable)e.preventDefault();drag(p,this.touch);
         }

@@ -104,6 +104,17 @@ const server=http.createServer((req,res)=>{
    assert.ok(near>=0,'Expected adjacent dates within mobile double-tap distance');
    await tap(current[near]);await tap(current[near+1]);await assertObservation(current[near+1]);
    assert.deepEqual((await chartState()).view,(await chartState()).reset);
+   const scrub=await p.evaluate(({nearIndex,pinnedIndex})=>{
+    const c=AtlasWorkspace.state.charts.find(c=>c.host.id==='marketParticipation');
+    c.surface.scrollIntoView({block:'center',behavior:'instant'});
+    const r=c.surface.getBoundingClientRect(),targetIndex=pinnedIndex>=6?pinnedIndex-6:Math.min(c.dates.length-1,pinnedIndex+6);
+    const py=r.top+c.Y(c.series[0].values[targetIndex]);
+    const offY=Math.min(r.bottom-12,Math.max(r.top+12,py>r.top+r.height/2?r.top+18:r.bottom-18));
+    return {startX:r.left+c.X(pinnedIndex),targetX:r.left+c.X(targetIndex),y:offY,date:c.dates[targetIndex]};
+   },{nearIndex:near,pinnedIndex:current[near+1].index});
+   await touch('touchStart',[{x:scrub.startX,y:scrub.y}]);await page.waitForTimeout(260);
+   await touch('touchMove',[{x:scrub.targetX,y:scrub.y}]);await touch('touchEnd',[]);
+   await assertReadout(scrub.date);
    await clearOutside();await assertCleared();
    await canvas.scrollIntoViewIfNeeded();
   }

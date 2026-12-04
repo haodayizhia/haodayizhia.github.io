@@ -206,14 +206,14 @@ test('stock return to latest close is independent of visible window',()=>{
 });
 
 
-test('stock readout groups OHLC, daily and cumulative return, then supplementary metrics in fixed order',()=>{
+test('stock readout groups OHLC, daily/cumulative return with volume, then moving averages in fixed order',()=>{
  const names=['开盘','最高','最低','收盘','涨跌','距今涨幅','成交量','MA5','MA10','MA20'];
  const rows=names.map((name,i)=>({name,value:i,unit:i<4?'元':i<6?'%':'',signed:i===5}));
  const groups=stockReadoutGroups(rows);
  assert.deepEqual(groups.prices.map(r=>r.name),names.slice(0,4));
- assert.deepEqual(groups.changes.map(r=>r.name),names.slice(4,6));
- assert.deepEqual(groups.more.map(r=>r.name),names.slice(6));
- const reordered=stockReadoutGroups([...rows].reverse());assert.deepEqual(reordered.prices.map(r=>r.name),names.slice(0,4));assert.deepEqual(reordered.changes.map(r=>r.name),names.slice(4,6));
+ assert.deepEqual(groups.changes.map(r=>r.name),names.slice(4,7));
+ assert.deepEqual(groups.more.map(r=>r.name),names.slice(7));
+ const reordered=stockReadoutGroups([...rows].reverse());assert.deepEqual(reordered.prices.map(r=>r.name),names.slice(0,4));assert.deepEqual(reordered.changes.map(r=>r.name),names.slice(4,7));
  assert.match(stockReadoutCell({name:'开盘',value:10.5,unit:'元'}),/10\.50/);
  assert.match(stockReadoutCell({name:'涨跌',value:-2,unit:'%'}),/当日涨跌.*readout-fall/);
  assert.match(stockReadoutCell({name:'距今涨幅',value:10,unit:'%',signed:true}),/readout-rise.*\+10\.00/);
@@ -221,17 +221,41 @@ test('stock readout groups OHLC, daily and cumulative return, then supplementary
  assert.match(stockReadoutCell({name:'MA5',value:7.71,unit:'元',color:'var(--plot-blue)'}),/stock-readout-swatch.*background:var\(--plot-blue\).*MA5/);
 });
 
-test('stock chart pins any clicked trading day, ignores hover while pinned, and toggles off on re-click',()=>{
+test('stock chart pins any clicked trading day, ignores hover while pinned, allows long-press scrub, and toggles off on re-click',()=>{
  const c=Object.create(Chart.prototype),calls=[];
  Object.assign(c,{stock:{},hasData:true,dates:['d0','d1','d2','d3'],index:3,w:300,h:200,g:{left:0,right:300,top:0,bottom:200,height:200},lo:0,hi:10,inverse:v=>v,
   pinned:null,pinnedIndex:null,focus:null,inspectionActive:false,local:p=>p,indexAt:x=>x,onInspect(i){calls.push(i);},onDismiss(k){calls.push('dismiss:'+k);},
-  updateOverlay(){},updateValues(){},clearInspection(){this.pinned=null;this.pinnedIndex=null;this.focus=null;this.inspectionActive=false;this.index=3;}});
- const undo=c.select({x:1,y:50},'mouse');
- assert.equal(c.pinned,'price');assert.equal(c.pinnedIndex,1);assert.equal(c.index,1);assert.equal(c.focus,null);
- c.inspect({x:2,y:50});assert.equal(c.index,1,'Hovering while a stock day is pinned must not overwrite the date');
- c.select({x:2,y:50},'mouse');assert.equal(c.pinned,'price');assert.equal(c.pinnedIndex,2);assert.equal(c.index,2);
- c.select({x:2,y:50},'mouse');assert.equal(c.pinned,null,'Re-clicking the pinned trading day must unlock');assert.equal(c.index,3);
- undo();assert.equal(c.pinned,null);assert.equal(c.index,3);
+  updateOverlay(){},updateValues(){},getRows(){return[];},clearInspection(){this.pinned=null;this.pinnedIndex=null;this.focus=null;this.inspectionActive=false;this.index=3;}});
+ const prevInspector=globalThis.AtlasInspector;
+ globalThis.AtlasInspector={show(){}};
+ try{
+  const undo=c.select({x:1,y:50},'mouse');
+  assert.equal(c.pinned,'price');assert.equal(c.pinnedIndex,1);assert.equal(c.index,1);assert.equal(c.focus,null);
+  c.inspect({x:2,y:50});assert.equal(c.index,1,'Hovering while a stock day is pinned must not overwrite the date');
+  c.inspect({x:2,y:50},false,false,true);assert.equal(c.index,2,'Touch long-press scrub must update a pinned stock day');assert.equal(c.pinnedIndex,2);
+  c.select({x:2,y:50},'mouse');assert.equal(c.pinned,null,'Re-clicking the pinned trading day must unlock');assert.equal(c.index,3);
+  undo();assert.equal(c.pinned,null);assert.equal(c.index,3);
+ }finally{globalThis.AtlasInspector=prevInspector;}
+});
+
+test('pinObservation chart allows mobile long-press scrubbing off-line and while pinned without breaking desktop hover lock',()=>{
+ const c=Object.create(Chart.prototype);
+ Object.assign(c,{pinObservation:true,hasData:true,dates:['d0','d1','d2','d3'],series:[{id:'up',values:[20,50,80,40]}],index:3,w:300,h:200,g:{left:0,right:300,top:0,bottom:200,height:200},lo:0,hi:100,inverse:v=>v,
+  Y:v=>200-v*2,pinned:null,pinnedIndex:null,focus:null,inspectionActive:false,local:p=>p,indexAt:x=>x,hitSeries:()=>null,onInspect(){},updateOverlay(){},updateValues(){},getRows(){return[];},
+  clearInspection(){this.inspectionActive=false;}});
+ const prevInspector=globalThis.AtlasInspector;
+ globalThis.AtlasInspector={show(){}};
+ try{
+  c.inspect({x:1,y:10},false,false,false);
+  assert.equal(c.index,3,'Desktop hover far from line must not inspect');
+  c.inspect({x:1,y:10},false,false,true);
+  assert.equal(c.index,1,'Touch long-press must scrub date even when finger is vertically away from the line');
+  c.pinned='up';c.pinnedIndex=1;
+  c.inspect({x:2,y:10},false,false,false);
+  assert.equal(c.index,1,'Desktop hover must respect pinned observation');
+  c.inspect({x:2,y:10},false,false,true);
+  assert.equal(c.index,2,'Touch long-press must still scrub date when an observation is pinned');assert.equal(c.pinnedIndex,2);
+ }finally{globalThis.AtlasInspector=prevInspector;}
 });
 
 

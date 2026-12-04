@@ -162,7 +162,7 @@
       host.addEventListener('click',e=>{const mode=e.target.closest('[data-zoom-axis]');if(mode){this.zoomAxis=mode.dataset.zoomAxis;root.AtlasApplyZoomAxis(host,this.zoomAxis);return;}const action=e.target.closest('[data-chart-action]')?.dataset.chartAction;if(action==='in')this.zoom(1.7,null,this.zoomAxis);if(action==='out')this.zoom(1/1.7,null,this.zoomAxis);if(action==='reset')this.reset();if(action==='unpin'){this.clearInspection();this.onDismiss?.(false,this);}if(action==='expand')root.AtlasFullscreen.open(this.host,this.label);const remove=e.target.closest('[data-remove-series]');if(remove)this.onRemove?.(remove.dataset.removeSeries);},{signal:this.abort.signal});
       this.svg.addEventListener('keydown',e=>this.key(e),{signal:this.abort.signal});
       this.gesture=new root.AtlasGesture(this.surface,{
-        owner:this,dismiss:(keep,target)=>{const inSibling=!keep&&target&&this.inSiblingChart?.(target);this.clearInspection(keep,!inSibling);this.onDismiss?.(keep,this,target);},inspect:p=>this.inspect(p),tap:(p,pointerType)=>this.select(p,pointerType),immediateTap:true,
+        owner:this,dismiss:(keep,target)=>{const inSibling=!keep&&target&&this.inSiblingChart?.(target);this.clearInspection(keep,!inSibling);this.onDismiss?.(keep,this,target);},inspect:(p,opts)=>this.inspect(p,false,false,!!opts?.longPress),tap:(p,pointerType)=>this.select(p,pointerType),immediateTap:true,
         tapKey:(this.pinObservation||this.stock)?p=>this.hasData?this.indexAt(this.local(p).x):null:null,
         start:()=>{this.dragView=[...this.view];this.dragY=[this.lo,this.hi];this.panMove=null;},
         drag:(p,start)=>{if(start.shift){this.brush=[this.local(start).x,this.local(p).x];this.updateOverlay();}else if(this.canPan())this.previewPan(p.x-start.x,p.y-start.y);else this.inspect(p);},
@@ -337,17 +337,19 @@
       const value=series.values[this.index];this.axisValue=finite(value)?value:null;
       this.updateOverlay();this.updateValues();
     }
-    inspect(p,force=false,selection=false) {
-      if(!this.hasData||!this.g||((this.pinObservation||this.stock)&&this.pinned&&!selection))return;
+    inspect(p,force=false,selection=false,longPress=false) {
+      if(!this.hasData||!this.g||((this.pinObservation||this.stock)&&this.pinned&&!selection&&!longPress))return;
       const q=this.local(p);
       if(q.x<0||q.x>this.w||q.y<0||q.y>this.h)return;
       const index=this.indexAt(q.x);
       const segment=selection||this.stock?null:this.hitSeries(p,13);
-      if(this.pinObservation&&!selection&&(!segment||!finite(segment.series.values[index]))){
+      if(this.pinObservation&&!selection&&!longPress&&(!segment||!finite(segment.series.values[index]))){
         if(this.inspectionActive)this.clearInspection(true);
         return;
       }
+      if(this.pinObservation&&longPress&&!this.series.some(s=>finite(s.values[index])))return;
       this.inspectionActive=true;this.index=index;
+      if((this.pinObservation||this.stock)&&this.pinned&&longPress)this.pinnedIndex=index;
       const t=clamp((this.g.bottom-q.y)/this.g.height,0,1);this.axisValue=this.inverse(this.lo+t*(this.hi-this.lo));
       // Keep the original nearest-day fallback for readouts away from a line; when
       // near a visible segment, the interpolated geometric hit always takes priority.
