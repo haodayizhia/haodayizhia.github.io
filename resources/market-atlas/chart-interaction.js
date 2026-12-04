@@ -52,7 +52,8 @@
     const signed=r.signed||r.name==='涨跌',valid=finite(r.value);
     const tone=signed&&valid&&r.value!==0?(r.value>0?' readout-rise':' readout-fall'):'';
     const label=r.name==='涨跌'?'当日涨跌':r.name;
-    return '<div class="stock-readout-cell" data-stock-metric="'+esc(r.name)+'"><span class="stock-readout-label" title="'+esc(r.title||label)+'">'+esc(label)+'</span><strong class="stock-readout-number'+tone+'">'+(valid?(signed&&r.value>0?'+':'')+num(r.value,r.digits??2):'—')+(valid?'<small class="stock-readout-unit'+(r.unit==='%'?' is-percent':'')+'">'+esc(r.unit||'')+'</small>':'')+'</strong></div>';
+    const swatch=r.color?'<i class="stock-readout-swatch" style="background:'+esc(r.color)+'" aria-hidden="true"></i>':'';
+    return '<div class="stock-readout-cell" data-stock-metric="'+esc(r.name)+'"><span class="stock-readout-label" title="'+esc(r.title||label)+'">'+swatch+esc(label)+'</span><strong class="stock-readout-number'+tone+'">'+(valid?(signed&&r.value>0?'+':'')+num(r.value,r.digits??2):'—')+(valid?'<small class="stock-readout-unit'+(r.unit==='%'?' is-percent':'')+'">'+esc(r.unit||'')+'</small>':'')+'</strong></div>';
   }
   const toggleText=(el,open)=>open?'收起':el.dataset.stock==='true'?'更多 '+el.dataset.extra+' 项':'全部 '+el.dataset.rows+' 项';
   // Values occupy document flow; inspection never places a panel over the plot.
@@ -63,7 +64,7 @@
       if(!el.firstElementChild){
         el.innerHTML='<div class="readout-head"><span class="readout-date-group"><time></time><button class="readout-unpin" type="button" title="取消当前关注" aria-label="取消当前关注" hidden>×</button></span><a class="readout-drill" hidden></a><button class="readout-toggle" type="button" aria-expanded="false"></button></div><div class="readout-primary"></div><div class="readout-all" hidden></div>';
         el.querySelector('.readout-toggle').addEventListener('click',()=>{const open=el.classList.toggle('is-expanded');if(open)el.renderAll?.();el.querySelector('.readout-all').hidden=!open;el.querySelector('.readout-toggle').setAttribute('aria-expanded',String(open));el.querySelector('.readout-toggle').textContent=toggleText(el,open);window.dispatchEvent(new Event('resize'));});
-        el.querySelector('.readout-unpin').addEventListener('click',()=>{const owner=el.owner;owner.clearInspection?.();});
+        el.querySelector('.readout-unpin').addEventListener('click',()=>{const owner=el.owner;owner.clearInspection?.();owner.onDismiss?.(false,owner);});
         el.addEventListener('pointerdown',()=>el.owner?.pause?.());
         el.addEventListener('click',e=>{const select=e.target.closest('[data-focus-series]');if(select){const owner=el.owner;if(owner?.onFocusSeries)owner.onFocusSeries(select.dataset.focusSeries);else owner?.focusSeries?.(select.dataset.focusSeries);return;}const link=e.target.closest('[data-open-series]');if(link&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&e.button===0){e.preventDefault();el.owner?.onOpenSeries?.(link.dataset.openSeries);}});
       }
@@ -116,7 +117,7 @@
            button.setAttribute('aria-pressed',String(button.dataset.focusSeries===owner.pinned));
            button.closest('.readout-row')?.classList.toggle('is-focused',button.dataset.focusSeries===focus);
          }
-       };if(el.classList.contains('is-expanded'))el.renderAll();
+       };if(el.classList.contains('is-expanded')||stockGroups)el.renderAll();
     },
     show(owner,data){this.owner=owner;this.render(owner,{...data,focus:owner.focus});},
     settle(){},
@@ -242,7 +243,7 @@
       const owner=handlers.owner;
       if(owner){
         const interactiveTarget=target=>!target||owner.surface?.contains(target)||owner.readout?.contains(target)||(owner.host.contains(target)&&!!target.closest?.('button,a,input,select,label,.atlas-time-nav,.heat-head,.heat-names,.rotation-controls'));
-        const outside=e=>{if(!interactiveTarget(e.target)){this.clearTap();clearHover();this.wheelBatch.flush();handlers.dismiss?.(false);}};
+        const outside=e=>{if(!interactiveTarget(e.target)){this.clearTap();clearHover();this.wheelBatch.flush();handlers.dismiss?.(false,e.target);}};
         document.addEventListener('pointerdown',outside,{signal});
         document.addEventListener('touchstart',outside,{passive:true,signal});
         // Leaving the chart is not an explicit unpin action. Only the transient crosshair clears.

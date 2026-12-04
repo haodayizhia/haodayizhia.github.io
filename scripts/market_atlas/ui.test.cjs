@@ -218,6 +218,20 @@ test('stock readout groups OHLC, daily and cumulative return, then supplementary
  assert.match(stockReadoutCell({name:'涨跌',value:-2,unit:'%'}),/当日涨跌.*readout-fall/);
  assert.match(stockReadoutCell({name:'距今涨幅',value:10,unit:'%',signed:true}),/readout-rise.*\+10\.00/);
  assert.match(stockReadoutCell({name:'距今涨幅',value:null,unit:'%',signed:true}),/—/);
+ assert.match(stockReadoutCell({name:'MA5',value:7.71,unit:'元',color:'var(--plot-blue)'}),/stock-readout-swatch.*background:var\(--plot-blue\).*MA5/);
+});
+
+test('stock chart pins any clicked trading day, ignores hover while pinned, and toggles off on re-click',()=>{
+ const c=Object.create(Chart.prototype),calls=[];
+ Object.assign(c,{stock:{},hasData:true,dates:['d0','d1','d2','d3'],index:3,w:300,h:200,g:{left:0,right:300,top:0,bottom:200,height:200},lo:0,hi:10,inverse:v=>v,
+  pinned:null,pinnedIndex:null,focus:null,inspectionActive:false,local:p=>p,indexAt:x=>x,onInspect(i){calls.push(i);},onDismiss(k){calls.push('dismiss:'+k);},
+  updateOverlay(){},updateValues(){},clearInspection(){this.pinned=null;this.pinnedIndex=null;this.focus=null;this.inspectionActive=false;this.index=3;}});
+ const undo=c.select({x:1,y:50},'mouse');
+ assert.equal(c.pinned,'price');assert.equal(c.pinnedIndex,1);assert.equal(c.index,1);assert.equal(c.focus,null);
+ c.inspect({x:2,y:50});assert.equal(c.index,1,'Hovering while a stock day is pinned must not overwrite the date');
+ c.select({x:2,y:50},'mouse');assert.equal(c.pinned,'price');assert.equal(c.pinnedIndex,2);assert.equal(c.index,2);
+ c.select({x:2,y:50},'mouse');assert.equal(c.pinned,null,'Re-clicking the pinned trading day must unlock');assert.equal(c.index,3);
+ undo();assert.equal(c.pinned,null);assert.equal(c.index,3);
 });
 
 

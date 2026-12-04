@@ -162,7 +162,7 @@
   }
   function graph(id,options){
     const scope=S.view==='industry'?S.industry:S.view==='stock'?S.code:'',yKey=rangeKey()+'-'+id+'-'+(S.view==='stock'?'price':metric())+'-'+(S.view==='stock'?'linear':S.scale)+'-'+scope;
-    const chart=new Chart($(id),{...options,onDismiss:(keep,origin)=>{S.charts.filter(c=>c!==origin).forEach(c=>c.clearInspection?.(keep,false));if(keep&&origin?.pinned)origin.updateValues?.();},onInspectionEnd:restoreLatestInspectionDate,onYRange:range=>{scheduleNavigation();if(range)S.yRanges.set(yKey,[...range]);else S.yRanges.delete(yKey);},onInspect:(i,origin)=>observeDate(options.dates[i],origin),onRange:(a,b)=>applyRange(a,b,chart),onReset:()=>{S.ranges.delete(rangeKey());scheduleNavigation();}});
+    const chart=new Chart($(id),{...options,inSiblingChart:target=>S.charts.some(c=>c!==chart&&(c.surface?.contains(target)||c.readout?.contains(target))),onDismiss:(keep,origin,target)=>{S.charts.filter(c=>c!==origin&&!(target&&(c.surface?.contains(target)||c.readout?.contains(target)))).forEach(c=>c.clearInspection?.(keep,false));if(keep&&origin?.pinned)origin.updateValues?.();},onInspectionEnd:restoreLatestInspectionDate,onYRange:range=>{scheduleNavigation();if(range)S.yRanges.set(yKey,[...range]);else S.yRanges.delete(yKey);},onInspect:(i,origin)=>observeDate(options.dates[i],origin),onRange:(a,b)=>applyRange(a,b,chart),onReset:()=>{S.ranges.delete(rangeKey());scheduleNavigation();}});
     const defaults=options.stock?[0,chart.dates.length-1]:chart.defaultView();chart.resetView=[...defaults];
     const range=S.ranges.get(rangeKey());
     if(range){if(range.total===chart.dates.length)chart.setRange(...range.view);else chart.setDateRange(...range.dates);}
@@ -432,7 +432,7 @@
   }
   async function renderStock(ticket){
     const info=S.meta.stocks.find(s=>s.code===S.code&&s.first<=S.market.dates.at(-1));
-    $('atlasContent').innerHTML=drillPath()+`<section class="workspace-plot"><div class="stock-workspace-head"><label class="stock-search"><span class="sr-only">查找股票</span><input id="atlasStockSearch" type="search" placeholder="输入股票名称或代码" autocomplete="off"></label><div id="stockSearchResults" class="stock-search-results" hidden></div></div><div class="stock-identity">${info?`<h2>${esc(info.name)}</h2><span>${info.code} · ${esc(info.industry)}</span>`:''}</div><div id="stockPriceChart" class="${info?'':'plot-empty'}">${info?'正在读取日线…':'搜索并选择股票，查看日线、均线与成交量。'}</div>${info?'<div id="stockRelative"></div>':''}</section>`;
+    $('atlasContent').innerHTML=drillPath()+`<section class="workspace-plot"><div class="stock-workspace-head">${info?`<div class="stock-identity"><h2>${esc(info.name)}</h2><span>${info.code} · ${esc(info.industry)}</span></div>`:''}<div class="stock-search-wrap"><label class="stock-search"><span class="sr-only">查找股票</span><input id="atlasStockSearch" type="search" placeholder="输入股票名称或代码" autocomplete="off"></label><div id="stockSearchResults" class="stock-search-results" hidden></div></div></div><div id="stockPriceChart" class="${info?'':'plot-empty'}">${info?'正在读取日线…':'搜索并选择股票，查看日线、均线与成交量。'}</div>${info?'<div id="stockRelative"></div>':''}</section>`;
     $('atlasStockSearch').addEventListener('input',searchStocks);if(!info){if(S.code)$('stockPriceChart').textContent='该观察日尚无此股行情。';return;}
     try{
       const q={...query(),code:S.code},latestDate=S.meta.dates.at(-1);
